@@ -1,0 +1,100 @@
+.jobs .sheet,
+.compare {
+  background: white;
+  border: 1px solid #dae4e7;
+  border-radius: 14px;
+  padding: 22px;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+.jobs p,
+.jobs blockquote {
+  white-space: pre-wrap;
+}
+.jobs blockquote {
+  border-left: 3px solid #7bc8b6;
+  margin: 16px 0;
+  padding-left: 12px;
+  color: #59737a;
+  font-size: 14px;
+}
+.jobrow {
+  background: white;
+  color: #203841;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+  border-top: 1px solid #e4eaee;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.jobrow small {
+  display: block;
+  margin-bottom: 4px;
+}
+.compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  padding: 0;
+  overflow: clip;
+}
+.compare article {
+  margin: 0;
+  border-radius: 0;
+  position: sticky;
+  top: 0;
+  max-height: 90vh;
+  overflow: auto;
+}
+.jobrow.picked {
+  background: #e9f7f4;
+  box-shadow: inset 4px 0 #067366;
+}
+.badge.Matched {
+  background: #dff7ec;
+  color: #116548;
+}
+.badge.Related {
+  background: #e8eeff;
+  color: #31569e;
+}
+.badge.Missing {
+  background: #f0f1f3;
+  color: #566472;
+}
+.proof {
+  padding: 18px 0;
+  border-top: 1px solid #dde7eb;
+  margin-top: 14px;
+}
+.proof small {
+  display: block;
+  margin: 12px 0;
+}
+.clause {
+  display: grid;
+  grid-template-columns: 1fr 125px 145px auto;
+  align-items: center;
+  gap: 8px;
+}
+.jobs header {
+  justify-content: flex-start;
+}
+.jobs .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 850px) {
+  .compare,
+  .clause {
+    grid-template-columns: 1fr;
+  }
+  .compare > div {
+    max-height: 38vh;
+    overflow: auto;
+  }
+  .jobs .jobrow {
+    flex-wrap: wrap;
+  }
+}

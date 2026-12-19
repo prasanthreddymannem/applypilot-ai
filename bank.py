@@ -1,12 +1,20 @@
 import hashlib
+from applications import Application, applications, install
 import hmac
 import json
 import secrets
 import time
+import subprocess
+import sqlite3
+from contextlib import closing
+from threading import Lock
+from starlette.concurrency import run_in_threadpool
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
+from alembic import command
+from alembic.config import Config
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -25,7 +33,7 @@ passwords = PasswordHasher()
 
 class Entry(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    kind: Literal["Skill", "Experience", "Project", "Achievement", "Story"]
+    kind: Literal["Skill", "Experience", "Project", "Achievement", "Story", "Contact", "Education"]
     title: str = Field(min_length=1, max_length=120)
     context: str = Field(max_length=160, default="")
     details: str = Field(min_length=1, max_length=5000)
@@ -45,7 +53,17 @@ class Entry(BaseModel):
         return self
 
 
+class Selection(Entry):
+    excerpt: str = Field(min_length=1, max_length=5000)
+
+
+class ImportBatch(BaseModel):
+    request_id: UUID
+    selected: list[Selection] = Field(min_length=1, max_length=250)
+
+
 class Revision(Entry):
+    excerpt: str = Field(default="", max_length=5000)
     version: int = Field(ge=1)
     status: Literal["Pending", "Verified", "Withdrawn"]
     changed: AwareDatetime
@@ -55,6 +73,7 @@ class Revision(Entry):
 
 
 class Archive(BaseModel):
+    jobs: dict[UUID, Application] = Field(default_factory=dict)
     schema_version: Literal[1]
     records: dict[UUID, list[Revision]]
 
@@ -85,16 +104,17 @@ def digest(value):
 
 
 def migrate(conn):
-    version = conn.exec_driver_sql("PRAGMA user_version").scalar()
-    if version == 0:
-        conn.exec_driver_sql("CREATE TABLE owner (id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL)")
-        conn.exec_driver_sql("CREATE TABLE sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL)")
-        conn.exec_driver_sql("""CREATE TABLE revisions (
-            id TEXT NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL,
-            PRIMARY KEY(id, version))""")
-        conn.exec_driver_sql("PRAGMA user_version=1")
-    elif version != 1:
-        raise RuntimeError("Unsupported database version")
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+    config.attributes["connection"] = conn
+    command.upgrade(config, "head")
+
+
+def identity(row):
+    fields = [row.kind, row.title]
+    if row.kind != "Skill":
+        fields.extend([row.context, row.start, row.end, row.details, row.outcome])
+    return tuple(" ".join(field.casefold().split()) for field in fields)
 
 
 def create_app(folder: Path):
@@ -112,6 +132,15 @@ def create_app(folder: Path):
     with engine.begin() as conn:
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         conn.exec_driver_sql("BEGIN IMMEDIATE")
+        prior = conn.exec_driver_sql("PRAGMA user_version").scalar()
+        if prior in (1, 2):
+            # Use a separate reader to include committed WAL pages while writes are locked.
+            backup = folder / (f"pre-m{prior+1}-" + uuid4().hex + ".sqlite3")
+            with closing(sqlite3.connect(folder / "bank.sqlite3")) as source, \
+                    closing(sqlite3.connect(backup)) as target:
+                source.backup(target)
+                if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                    raise RuntimeError("Cannot verify pre-migration backup")
         migrate(conn)
         app.state.setup = None if conn.exec_driver_sql("SELECT hash FROM owner").first() else secrets.token_hex(6)
 
@@ -208,6 +237,74 @@ def create_app(folder: Path):
                 (SELECT id,max(version) FROM revisions GROUP BY id)""")
             return {key: json.loads(payload) for key, payload in rows}
 
+    parser_lock = Lock()
+
+    @app.post(API+"/imports/{kind}/extract")
+    async def extract(request: Request, kind: Literal["pdf", "docx"]):
+        if not parser_lock.acquire(blocking=False):
+            raise HTTPException(429, "Another document is being read. Try again shortly.")
+        try:
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw) > 10 * 1024**2:
+                    raise HTTPException(413, "Choose a file under 10 MiB.")
+            name = "applypilot-" + uuid4().hex
+            args = ["docker", "run", "--rm", "--pull=never", "--name", name,
+                    "--network=none", "--read-only", "--cap-drop=ALL", "--log-driver=none",
+                    "--security-opt=no-new-privileges", "--memory=512m", "--memory-swap=512m",
+                    "--pids-limit=32", "--cpus=1", "-i", "applypilot-parser:m2", kind]
+            try:
+                result = await run_in_threadpool(subprocess.run, args, input=bytes(raw),
+                                                 capture_output=True, timeout=20)
+            except subprocess.TimeoutExpired:
+                await run_in_threadpool(subprocess.run, ["docker", "kill", name],
+                                        capture_output=True, timeout=10)
+                raise HTTPException(408, "Parsing took too long. Paste the text instead.")
+            except OSError:
+                raise HTTPException(503, "Docker unavailable. Paste the text instead.")
+            if result.returncode == 125:
+                raise HTTPException(503, "Start Docker Desktop and build the parser image, or paste text.")
+            if result.returncode:
+                raise HTTPException(422, "Unreadable file. Check for encryption, damage or an oversized document.")
+            lines = json.loads(result.stdout)
+            if not lines:
+                raise HTTPException(422, "No readable text. For a scan, paste transcribed text instead.")
+            return lines
+        finally:
+            parser_lock.release()
+
+    @app.post(API+"/imports/commit")
+    def commit(batch: ImportBatch):
+        fingerprint = digest(batch.model_dump_json())
+        request_id = str(batch.request_id)
+        with engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+            receipt = db.exec_driver_sql(
+                "SELECT digest,added FROM import_receipts WHERE request_id=?", (request_id,)
+            ).first()
+            if receipt:
+                if receipt.digest != fingerprint:
+                    raise HTTPException(409, "This review was already saved. Refresh the bank.")
+                return {"added": receipt.added}
+            known = {identity(Revision.model_validate_json(row[0])) for row in db.exec_driver_sql(
+                "SELECT payload FROM revisions WHERE (id,version) IN "
+                "(SELECT id,max(version) FROM revisions GROUP BY id)")}
+            added = 0
+            for item in batch.selected:
+                signature = identity(item)
+                if signature in known:
+                    continue
+                key = uuid4()
+                for version, status in enumerate(("Pending", "Verified"), 1):
+                    save(db, key, Revision(**item.model_dump(), version=version,
+                                           status=status, changed=datetime.now(UTC)))
+                known.add(signature)
+                added += 1
+            db.exec_driver_sql("INSERT INTO import_receipts VALUES(?,?,?)",
+                               (request_id, fingerprint, added))
+            return {"added": added}
+
     @app.get(API+"/evidence/{key}")
     def history(key: UUID):
         with engine.connect() as db:
@@ -259,7 +356,7 @@ def create_app(folder: Path):
                 if confirm == (old.status == "Verified"):
                     raise HTTPException(409, "Invalid verification change.")
                 status = "Verified" if confirm else "Withdrawn"
-            row = Revision(**data, version=old.version+1, changed=datetime.now(UTC), status=status)
+            row = Revision(**data, excerpt=old.excerpt, version=old.version+1, changed=datetime.now(UTC), status=status)
             save(db, key, row)
             return row
 
@@ -270,19 +367,22 @@ def create_app(folder: Path):
             records = {}
             for key, payload in db.exec_driver_sql("SELECT id,payload FROM revisions ORDER BY version"):
                 records.setdefault(key, []).append(json.loads(payload))
-            return {"schema_version": 1, "records": records}
+            return {"schema_version": 1, "records": records, "jobs": applications(db)}
 
     @app.post(API+"/restores")
     def restore(credentials: Credentials, archive: Archive):
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
             authenticate(db, credentials.password)
-            if db.exec_driver_sql("SELECT 1 FROM revisions LIMIT 1").first():
+            if applications(db) or db.exec_driver_sql("SELECT 1 FROM revisions LIMIT 1").first():
                 raise HTTPException(409, "Restore requires an empty bank.")
             for key, rows in archive.records.items():
                 for row in rows:
                     save(db, key, row)
+            for key,job in archive.jobs.items():
+                db.exec_driver_sql("INSERT INTO applications VALUES(?,?)",(str(key),job.model_dump_json()))
         return {"count": len(archive.records)}
 
+    install(app,engine,API)
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "dist", html=True, check_dir=False))
     return app

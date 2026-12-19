@@ -22,15 +22,36 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import "./style.css";
+import { Jobs } from "./Jobs";
+import { ImportResume } from "./Import";
+import { GraduationCap, Contact, Upload } from "lucide-react";
 
-const kinds = ["Skill", "Experience", "Project", "Achievement", "Story"];
-const icons = [Code2, BriefcaseBusiness, Folder, Trophy, BookOpen];
+const kinds = [
+  "Skill",
+  "Experience",
+  "Project",
+  "Achievement",
+  "Story",
+  "Education",
+  "Contact",
+];
+const icons = [
+  Code2,
+  BriefcaseBusiness,
+  Folder,
+  Trophy,
+  BookOpen,
+  GraduationCap,
+  Contact,
+];
 const labels = [
   "Skills",
   "Work experience",
   "Projects",
   "Achievements",
   "Career stories",
+  "Education",
+  "Contacts",
 ];
 const blank = {
   kind: "Skill",
@@ -44,7 +65,12 @@ const blank = {
   outcome: "",
 };
 type Entry = typeof blank;
-type Row = Entry & { status: string; version: number; changed: string };
+type Row = Entry & {
+  status: string;
+  version: number;
+  changed: string;
+  excerpt?: string;
+};
 type Session = { setup: boolean; logged: boolean; csrf: string };
 let csrf = "";
 async function api(
@@ -88,6 +114,7 @@ function Badge({ row }: { row: Row }) {
   );
 }
 function App() {
+  const [jobs, setJobs] = useState(false);
   const [session, setSession] = useState<Session>();
   const [rows, setRows] = useState<Record<string, Row>>({});
   const [kind, setKind] = useState("");
@@ -131,8 +158,7 @@ function App() {
     if (panel) {
       dialog.current?.showModal();
       dialog.current?.scrollTo(0, 0);
-    }
-    else dialog.current?.close();
+    } else dialog.current?.close();
   }, [panel]);
   function close() {
     setPanel("");
@@ -301,14 +327,22 @@ function App() {
       <aside>
         <Brand />
         <nav>
+          <button
+            className={jobs ? "active" : ""}
+            onClick={() => setJobs(true)}
+          >
+            <BriefcaseBusiness size={18} />
+            Applications
+          </button>
           <small>Evidence library</small>
           {["", ...kinds].map((item, i) => {
             const Icon = i ? icons[i - 1] : Layers;
             return (
               <button
                 key={item}
-                className={kind === item ? "active" : ""}
+                className={!jobs && kind === item ? "active" : ""}
                 onClick={() => {
+                  setJobs(false);
                   setKind(item);
                   setQuery("");
                   setFilter("");
@@ -347,127 +381,141 @@ function App() {
           </button>
         </footer>
       </aside>
-      <main>
-        <header>
-          <span>
-            Workspace / <strong>Evidence Bank</strong>
-          </span>
-          <span>
-            <LockKeyhole size={15} /> Local workspace
-          </span>
-        </header>
-        <section>
-          <div className="top">
-            <div>
-              <h1>
-                {kind ? labels[kinds.indexOf(kind)] : "Career Evidence Bank"}
-              </h1>
-              <p>
-                {
-                  all.filter(([, r]) => r.status === "Verified" && !r.private)
-                    .length
-                }{" "}
-                of {all.length} records verified and available for reuse
-              </p>
-            </div>
-            <button onClick={create}>
-              <Plus size={18} />
-              Add evidence
-            </button>
-          </div>
-          {!panel && alert}
-          {notice && <p role="status">{notice}</p>}
-          <div className="library">
-            <div className="tools">
-              <label className="search">
-                <Search size={18} />
-                <input
-                  aria-label="Search evidence"
-                  placeholder="Search evidence or sources"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
-              <select
-                aria-label="Verification status"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                <option value="">All statuses</option>
-                {["Pending", "Verified", "Withdrawn"].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-            {visible.length ? (
-              <>
-                {visible.map(([id, r]) => {
-                  const Icon = icons[kinds.indexOf(r.kind)];
-                  return (
-                    <button
-                      key={id}
-                      className="row"
-                      onClick={() => void run(() => open(id))}
-                    >
-                      <span className={"icon " + r.kind}>
-                        <Icon />
-                      </span>
-                      <div>
-                        <strong>
-                          {r.title}{" "}
-                          {r.private && (
-                            <LockKeyhole aria-label="Private" size={14} />
-                          )}
-                        </strong>
-                        <small>
-                          {r.kind} {r.context && " · " + r.context}
-                        </small>
-                      </div>
-                      <Badge row={r} />
-                      <small>
-                        v{r.version} ·{" "}
-                        {new Date(r.changed).toLocaleDateString()}
-                      </small>
-                      <ChevronRight size={17} />
-                    </button>
-                  );
-                })}
-              </>
-            ) : (
-              <div className="empty">
-                <div className="art">
-                  <BookOpen size={44} />
-                </div>
-                <h2>
-                  {all.length
-                    ? "No matching evidence"
-                    : "Start with one piece of work"}
-                </h2>
+      {jobs ? (
+        <Jobs api={api} />
+      ) : (
+        <main>
+          <header>
+            <span>
+              Workspace / <strong>Evidence Bank</strong>
+            </span>
+            <span>
+              <LockKeyhole size={15} /> Local workspace
+            </span>
+          </header>
+          <section>
+            <div className="top">
+              <div>
+                <h1>
+                  {kind ? labels[kinds.indexOf(kind)] : "Career Evidence Bank"}
+                </h1>
                 <p>
-                  {all.length
-                    ? "Try another category or search term."
-                    : "Capture a skill, a project or a result. Add its source, then verify it when you’re ready."}
+                  {
+                    all.filter(([, r]) => r.status === "Verified" && !r.private)
+                      .length
+                  }{" "}
+                  of {all.length} records verified and available for reuse
                 </p>
+              </div>
+              <div className="actions">
                 <button
                   className="secondary"
-                  onClick={
-                    all.length
-                      ? () => {
-                          setKind("");
-                          setFilter("");
-                          setQuery("");
-                        }
-                      : create
-                  }
+                  onClick={() => setPanel("Import resume")}
                 >
-                  {all.length ? "Clear filters" : "Add your first record"}
+                  <Upload size={18} />
+                  Import resume
+                </button>
+                <button onClick={create}>
+                  <Plus size={18} />
+                  Add evidence
                 </button>
               </div>
-            )}
-          </div>
-        </section>
-      </main>
+            </div>
+            {!panel && alert}
+            {notice && <p role="status">{notice}</p>}
+            <div className="library">
+              <div className="tools">
+                <label className="search">
+                  <Search size={18} />
+                  <input
+                    aria-label="Search evidence"
+                    placeholder="Search evidence or sources"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+                <select
+                  aria-label="Verification status"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                >
+                  <option value="">All statuses</option>
+                  {["Pending", "Verified", "Withdrawn"].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              {visible.length ? (
+                <>
+                  {visible.map(([id, r]) => {
+                    const Icon = icons[kinds.indexOf(r.kind)];
+                    return (
+                      <button
+                        key={id}
+                        className="row"
+                        onClick={() => void run(() => open(id))}
+                      >
+                        <span className={"icon " + r.kind}>
+                          <Icon />
+                        </span>
+                        <div>
+                          <strong>
+                            {r.title}{" "}
+                            {r.private && (
+                              <LockKeyhole aria-label="Private" size={14} />
+                            )}
+                          </strong>
+                          <small>
+                            {r.kind} {r.context && " · " + r.context}
+                          </small>
+                        </div>
+                        <Badge row={r} />
+                        <small>
+                          v{r.version} ·{" "}
+                          {new Date(r.changed).toLocaleDateString()}
+                        </small>
+                        <ChevronRight size={17} />
+                      </button>
+                    );
+                  })}
+                </>
+              ) : (
+                <div className="empty">
+                  <div className="art">
+                    <BookOpen size={44} />
+                  </div>
+                  <h2>
+                    {all.length
+                      ? "No matching evidence"
+                      : "Start with one piece of work"}
+                  </h2>
+                  <p>
+                    {all.length
+                      ? "Try another category or search term."
+                      : "Capture a skill, a project or a result. Add its source, then verify it when you’re ready."}
+                  </p>
+                  <button
+                    className="secondary"
+                    onClick={
+                      all.length
+                        ? () => {
+                            setKind("");
+                            setFilter("");
+                            setQuery("");
+                          }
+                        : create
+                    }
+                  >
+                    {all.length ? "Clear filters" : "Add your first record"}
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </main>
+      )}
       <dialog
+        className={panel === "Import resume" ? "resume" : ""}
         ref={dialog}
         onCancel={(event) => {
           event.preventDefault();
@@ -485,7 +533,31 @@ function App() {
             <X />
           </button>
         </div>
-        {panel === "Backup and restore" ? (
+        {panel === "Import resume" ? (
+          <ImportResume
+            existing={Object.values(rows)}
+            kinds={kinds}
+            csrf={csrf}
+            lock={setBusy}
+            commit={async (id, selected) => {
+              const result = await api("imports/commit", "POST", {
+                request_id: id,
+                selected,
+              });
+              await reload();
+              setQuery("");
+              setFilter("");
+              setKind("");
+              close();
+              setNotice(
+                "Imported " +
+                  result.added +
+                  " · Duplicates skipped " +
+                  (selected.length - result.added),
+              );
+            }}
+          />
+        ) : panel === "Backup and restore" ? (
           <form onSubmit={backup}>
             <p>
               Exports include private notes and all versions in unencrypted
@@ -550,7 +622,7 @@ function App() {
                 onClick={() => {
                   if (
                     confirm(
-                      "Permanently delete this record and all its versions?",
+                      "Delete all bank versions? Copies in application history remain until you delete those applications.",
                     )
                   )
                     void run(() => change(""));
@@ -587,6 +659,9 @@ function App() {
                 <p>
                   <FileText size={15} /> Source · {r.source}
                 </p>
+                {r.excerpt && (
+                  <blockquote className="quote">{r.excerpt}</blockquote>
+                )}
               </details>
             ))}
           </article>
@@ -614,6 +689,8 @@ function App() {
                   "Project name",
                   "Achievement",
                   "Story title",
+                  "Qualification",
+                  "Contact value",
                 ][index],
                 true,
               )}
@@ -636,6 +713,8 @@ function App() {
                   "Your contribution",
                   "What you accomplished",
                   "Situation and your actions",
+                  "Education details",
+                  "Contact details",
                 ][index],
                 true,
                 true,

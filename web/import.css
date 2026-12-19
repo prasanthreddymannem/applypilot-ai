@@ -1,0 +1,77 @@
+dialog.resume {
+  width: min(920px, 100%);
+}
+.importer {
+  display: grid;
+  gap: 14px;
+}
+.drop {
+  padding: 28px;
+  border: 2px dashed #9bc9c0;
+  background: #f3faf8;
+  border-radius: 12px;
+  justify-items: center;
+  color: #136856;
+}
+.drop input {
+  max-width: 350px;
+  background: white;
+}
+.review {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+  gap: 22px;
+}
+.suggestions,
+.original {
+  max-height: 64vh;
+  overflow: auto;
+}
+.suggestions button,
+.original button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  background: white;
+  color: #233c49;
+  overflow-wrap: anywhere;
+}
+.suggestions small {
+  display: block;
+}
+.suggestions .chosen,
+.quote {
+  background: #e5f5f1;
+  color: #154d4a;
+}
+.quote {
+  padding: 12px;
+  border-radius: 9px;
+  white-space: pre-wrap;
+  max-height: 170px;
+  overflow: auto;
+}
+.commit {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 12px 0;
+  border-top: 1px solid #e3e9ec;
+}
+.importer form {
+  gap: 9px;
+}
+.importer details {
+  padding: 6px;
+}
+.resume .top {
+  flex-wrap: wrap;
+}
+@media (max-width: 650px) {
+  .review {
+    grid-template-columns: 1fr;
+  }
+  .suggestions {
+    max-height: 160px;
+  }
+}

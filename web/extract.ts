@@ -1,0 +1,188 @@
+export type Line = { text: string; where: string };
+export type Candidate = {
+  kind: string;
+  title: string;
+  context: string;
+  details: string;
+  start: string;
+  end: string;
+  source: string;
+  excerpt: string;
+  private: boolean;
+};
+const sections: Record<string, string> = {
+  contact: "Contact",
+  "contact details": "Contact",
+  "personal details": "Contact",
+  skills: "Skill",
+  "technical skills": "Skill",
+  technologies: "Skill",
+  "core competencies": "Skill",
+  "tech stack": "Skill",
+  education: "Education",
+  "academic background": "Education",
+  qualifications: "Education",
+  "work experience": "Experience",
+  employment: "Experience",
+  "professional experience": "Experience",
+  experience: "Experience",
+  "employment history": "Experience",
+  projects: "Project",
+  "selected projects": "Project",
+  "personal projects": "Project",
+  achievements: "Achievement",
+  awards: "Achievement",
+  "awards and honors": "Achievement",
+  accomplishments: "Achievement",
+  profile: "",
+  summary: "",
+  "professional summary": "",
+  certifications: "",
+  interests: "",
+  "languages spoken": "",
+  references: "",
+};
+const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+
+const range =
+  /\b((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?)\s*(?:[-–—]|to)\s*((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?|Present|Current|Now)\b/i;
+function normalize(value: string) {
+  if (/^(present|current|now)$/i.test(value)) return "Present";
+  const [month, year] = value.split(/\s+/);
+  return year
+    ? year +
+        "-" +
+        String(months.indexOf(month.slice(0, 3).toLowerCase()) + 1).padStart(
+          2,
+          "0",
+        )
+    : value;
+}
+export function extract(lines: Line[], file: string) {
+  const results: Candidate[] = [];
+  let section = "Contact",
+    last: Candidate | undefined;
+  const seen = new Set<string>();
+  for (const [index, line] of lines.entries()) {
+    let text = line.text.trim();
+    const heading = text.split(":")[0].toLowerCase().trim();
+    if (Object.hasOwn(sections, heading)) {
+      section = sections[heading];
+      last = undefined;
+      text = text
+        .slice(text.indexOf(":") < 0 ? text.length : text.indexOf(":") + 1)
+        .trim();
+      if (!text) continue;
+    }
+    const bullet = /^[-•*▪]\s*/.test(text);
+    text = text.replace(/^[-•*▪]\s*/, "").trim();
+    function add(
+      kind: string,
+      title: string,
+      details = title,
+      context = "",
+      start = "",
+      end = "",
+    ) {
+      const key = JSON.stringify([
+        kind,
+        title,
+        context,
+        start,
+        end,
+        details,
+      ]).toLowerCase();
+      if (!title || seen.has(key)) return;
+      seen.add(key);
+      last = {
+        kind,
+        title,
+        context,
+        details,
+        start,
+        end,
+        source: file + " · " + line.where + " · line " + (index + 1),
+        excerpt: line.text,
+        private: kind === "Contact",
+      };
+      results.push(last);
+    }
+    if (section === "Contact") {
+      const tokens =
+        text.match(
+          /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:https?:\/\/|(?:www\.)?(?:linkedin\.com|github\.com)\/)[^\s|,]+|\+?\d[\d ().-]{7,}\d/gi,
+        ) ?? [];
+      for (const token of tokens)
+        add(
+          "Contact",
+          token,
+          token,
+          token.includes("@") ? "Email" : /\//.test(token) ? "Link" : "Phone",
+        );
+      const name = text
+        .split("|")[0]
+        .trim()
+        .replace(/^name:\s*/i, "");
+      if (
+        index === 0 &&
+        /^\p{L}[\p{L}.'’-]*(?:\s+[\p{L}.'’-]+){1,4}$/u.test(name) &&
+        !/(engineer|developer|resume|designer|manager|curriculum vitae)/i.test(
+          name,
+        )
+      )
+        add("Contact", name, name, "Name");
+    } else if (section === "Skill") {
+      for (const skill of text.replace(/^[^:]{1,30}:\s*/, "").split(/[,;|•]/))
+        add("Skill", skill.trim());
+    } else if (section) {
+      const dates = text.match(range);
+      if (
+        section === "Experience" &&
+        last?.kind === "Experience" &&
+        !last.context &&
+        !last.start &&
+        !bullet &&
+        !dates &&
+        /\b(engineer|analyst|developer|scientist|manager|designer|consultant|intern|architect|lead|specialist)\b/i.test(
+          last.title,
+        ) &&
+        text.length <= 160 &&
+        lines[index + 1]?.text.match(range)?.[0] === lines[index + 1]?.text
+      ) {
+        last.context = text;
+        last.excerpt += "\n" + line.text;
+        continue;
+      }
+      if (
+        last &&
+        last.kind === section &&
+        section !== "Achievement" &&
+        (bullet || dates?.[0] === text)
+      ) {
+        if (dates) {
+          last.start = normalize(dates[1]);
+          last.end = normalize(dates[2]);
+        }
+        last.details += "\n" + text;
+        last.excerpt += "\n" + line.text;
+        continue;
+      }
+      const parts = text
+        .replace(range, "")
+        .replace(/[\s|,–—-]+$/, "")
+        .split(/\s*(?:\||,| @ | at | – | — | - )\s*/i);
+      const title = parts.shift()?.trim() || text;
+      add(
+        section,
+        title.slice(0, 120),
+        text,
+        section === "Experience" || section === "Education"
+          ? parts.join(", ")
+          : "",
+        dates ? normalize(dates[1]) : "",
+        dates ? normalize(dates[2]) : "",
+      );
+    }
+  }
+  return results;
+}

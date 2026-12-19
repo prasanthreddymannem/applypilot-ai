@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 const server = spawn(
   ".venv/Scripts/python.exe",
@@ -9,16 +10,22 @@ const server = spawn(
     "-u",
     "-c",
     `
-import tempfile,uvicorn
+import tempfile,uvicorn,bank,threading,sys
+bank.ORIGIN="http://127.0.0.1:18766"
 from pathlib import Path
 from bank import create_app
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     app=create_app(Path(temp))
     print(app.state.setup)
-    uvicorn.run(app,host="127.0.0.1",port=8765)
+    server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=18766))
+    def shutdown():
+        sys.stdin.read()
+        server.should_exit=True
+    threading.Thread(target=shutdown,daemon=True).start()
+    server.run()
 `,
   ],
-  { stdio: ["ignore", "pipe", "pipe"] },
+  { stdio: ["pipe", "pipe", "pipe"] },
 );
 let browser;
 try {
@@ -33,13 +40,57 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", console.error);
-  await page.goto("http://127.0.0.1:8765");
+  await page.goto("http://127.0.0.1:18766");
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   const fill = (label, value) => page.getByLabel(label).fill(value);
   await fill("Setup code", String(code).trim());
   await fill("Workspace password", "fictional-only-passphrase");
   await click("Create workspace");
+  if (process.env.TEST_IMPORT) {
+    for (const kind of ["pdf", "docx"]) {
+      const buffer = execFileSync(".venv/Scripts/python.exe", [
+        "-c",
+        `import sys; sys.path.insert(0,'tests'); from resumes import fixture; sys.stdout.buffer.write(fixture(1,'${kind}')[0])`,
+      ]);
+      await click("Import resume");
+      const upload = page.locator("input[type=file]");
+      await upload.setInputFiles({
+        name: "broken." + kind,
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from("broken"),
+      });
+      await page.getByText(/Unreadable file/).waitFor({ timeout: 25000 });
+      await upload.setInputFiles({
+        name: "example." + kind,
+        mimeType: "application/octet-stream",
+        buffer,
+      });
+      await page.getByText(/Full extracted text/).waitFor({ timeout: 25000 });
+      await page.getByRole("button", { name: /Skill.*Python/ }).click();
+      if (kind === "pdf") {
+        await fill("Details", "Python on a personal project");
+        await click("Approve item");
+        await click("Import approved (1)");
+        await page.getByText(/Imported 1/).waitFor();
+        await page.getByText("Python", { exact: true }).click();
+        await page.getByText("Python on a personal project").first().waitFor();
+        assert.match(
+          await page.locator("blockquote").first().innerText(),
+          /Python/,
+        );
+        await click("Close");
+      } else {
+        await page
+          .getByRole("button", { name: "Already saved", exact: true })
+          .waitFor();
+        await click("Close");
+        await page.getByText("Python", { exact: true }).click();
+        page.once("dialog", (d) => d.accept());
+        await click("Delete evidence");
+      }
+    }
+  }
   await click("Add evidence");
   await fill("Skill name", "PostgreSQL");
   await fill("How you used", "Indexed slow queries");
@@ -61,22 +112,49 @@ try {
   await click("Export backup");
   assert.match((await download).suggestedFilename(), /json$/);
   await page.getByText("Postgres", { exact: true }).click();
-  page.once("dialog", dialog => dialog.accept());
+  page.once("dialog", (dialog) => dialog.accept());
   await click("Delete evidence");
   await page.getByText("Start with one piece of work").waitFor();
   await click("Backup and restore");
   await fill("Workspace password", "fictional-only-passphrase");
-  await page.locator('input[type="file"]').setInputFiles(await (await download).path());
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles(await (await download).path());
   await click("Restore backup");
   await page.getByText("Restored 1 records.").waitFor();
   await page.getByText("Postgres", { exact: true }).click();
   await page.getByText("Version history").waitFor();
   assert.equal(await page.locator("details").count(), 4);
   await click("Close");
+  await page.getByText("Postgres", { exact: true }).click();
+  await click("Verify evidence");
+  await page.getByText("Version history").waitFor();
+  await page.getByRole("button", { name: "Withdraw verification" }).waitFor();
+  await click("Close");
+  await click("Applications");
+  await click("Add job");
+  await fill(
+    "Job description",
+    "Company: Example\nRole: Software Engineer\nRequired: Postgres, Kubernetes\nPreferred: Java",
+  );
+  await click("Extract requirements");
+  await click("Save and compare");
+  await page.getByLabel("Used in application").first().check();
+  await click("Track");
+  await page.getByLabel("I submitted").check();
+  await fill("Resume filename", "backend-v2.pdf");
+  await fill("Final answers", "I recovered checkout.");
+  await click("Save update");
+  await page.getByText("Submission record").waitFor();
+  await page.reload();
+  await click("Applications");
+  await page.getByRole("button", { name: /Software Engineer/ }).click();
+  await click("History");
+  await page.getByText(/backend-v2/).waitFor();
   await click("Lock workspace");
   await page.getByText("Welcome back").waitFor();
   console.log("Browser workflow passed");
 } finally {
-  server.kill();
+  server.stdin.end();
   await browser?.close();
 }
