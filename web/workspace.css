@@ -1,0 +1,535 @@
+/* Workspace layout shared by the library, job views and review drawers. */
+[hidden] {
+  display: none !important;
+}
+:root {
+  --ink: #152f39;
+  --muted: #546b74;
+  --border: #dce5e7;
+  --accent: #056f62;
+}
+body {
+  background: #f4f7f7;
+  color: var(--ink);
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+}
+button {
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+button:disabled {
+  cursor: default;
+}
+button:not(:disabled):hover {
+  filter: none;
+  box-shadow: 0 2px 8px #0e3f3912;
+}
+button:not(.secondary, .plain, .row, .jobrow):not(:disabled):hover {
+  background: #065e55;
+}
+main,
+section,
+.top > div,
+.layout > * {
+  min-width: 0;
+}
+h1,
+h2,
+h3,
+.top p,
+.top strong,
+article,
+summary,
+small {
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: clamp(25px, 2.2vw, 34px);
+  font-weight: 680;
+  letter-spacing: -0.035em;
+}
+h2 {
+  font-weight: 650;
+}
+.gate {
+  background: linear-gradient(115deg, #e6f4ef 0%, #f5f8fa 60%, #edf1f7);
+}
+.gate .card {
+  padding: clamp(22px, 4vw, 40px);
+  width: min(470px, 100%);
+}
+.gate .card p {
+  margin: 0;
+}
+.gate .brand {
+  margin-bottom: 2px;
+}
+.layout {
+  grid-template-columns: 246px minmax(0, 1fr);
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: auto;
+  gap: 26px;
+  padding: 26px 15px 16px;
+  background: #102c35;
+}
+.sidebar nav > button:first-child {
+  margin-bottom: 24px;
+}
+.sidebar nav small {
+  margin-bottom: 10px;
+}
+.sidebar button {
+  padding: 10px 12px;
+  margin-bottom: 2px;
+  gap: 11px;
+}
+.sidebar button span {
+  font-variant-numeric: tabular-nums;
+  color: #a2b9bc;
+}
+.sidebar button:not(:disabled):hover {
+  background: #20444d;
+}
+.sidebar button.active {
+  background: #18514e;
+  color: #b6f9e6;
+}
+.sidebar footer {
+  padding-top: 12px;
+}
+.mobileBar {
+  display: none;
+}
+header,
+.jobs header {
+  min-height: 62px;
+  padding: 12px 5%;
+  justify-content: space-between;
+}
+section {
+  margin: 36px auto 54px;
+  width: 90%;
+  max-width: 1140px;
+}
+section > .top > .actions {
+  margin: 0;
+}
+section > .top {
+  flex-wrap: wrap;
+  gap: 18px;
+}
+section > .top p {
+  font-size: 14px;
+}
+.library,
+.jobs .sheet,
+.compare,
+.welcome {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 4px #112f3804;
+}
+.library {
+  margin-top: 22px;
+}
+.row:not(:disabled):hover,
+.jobrow:not(:disabled):hover {
+  background: #f1faf7;
+}
+.row {
+  padding: 17px 21px;
+}
+.row > div {
+  min-width: 0;
+}
+.welcome {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  background: white;
+  overflow: hidden;
+  margin-top: 30px;
+}
+.intro,
+.next {
+  padding: clamp(24px, 3.7vw, 52px);
+}
+.intro {
+  align-self: center;
+}
+.intro > svg,
+.next > svg {
+  color: var(--accent);
+}
+.intro h2,
+.next h3 {
+  margin-top: 14px;
+  letter-spacing: -0.025em;
+}
+.intro h2 {
+  font-size: 26px;
+}
+.intro p,
+.next p {
+  max-width: 43ch;
+  line-height: 1.65;
+}
+.next {
+  background: #e8f5f1;
+}
+.next p {
+  padding: 12px 0;
+  border-bottom: 1px solid #cfe5df;
+  margin: 0;
+  color: #294d4d;
+}
+.next .plain,
+.nextAction .plain {
+  padding-left: 0;
+  background: transparent;
+  color: #04685b;
+}
+.next .plain {
+  margin-top: 12px;
+}
+.nextAction {
+  background: #e1f2ed;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 8px 18px;
+  margin-top: 20px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+[role="status"] {
+  color: var(--accent);
+  font-size: 14px;
+  margin: 12px 0;
+}
+.employer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.jobs .jobTabs {
+  gap: 5px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #e6eced;
+  margin: 24px 0;
+  flex-wrap: nowrap;
+  overflow: auto;
+}
+.jobTabs button,
+.jobTabs button.secondary {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: #49616b;
+  flex: 1;
+  white-space: nowrap;
+}
+.jobTabs button[aria-pressed="true"],
+.jobTabs button[aria-pressed="true"]:not(:disabled):hover {
+  color: var(--accent);
+  background: white;
+  box-shadow: 0 1px 5px #243c451a;
+}
+.jobTabs button[aria-pressed="false"]:not(:disabled):hover {
+  background: #d9e5e7;
+}
+.jobs .sheet {
+  padding: clamp(16px, 2.2vw, 30px);
+}
+.jobs .sheet p {
+  margin: 0;
+}
+.jobs .sheet h3 {
+  margin: 9px 0 0;
+}
+.compare {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+}
+.compare article.sheet {
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  border-left: 1px solid var(--border);
+}
+.compare article p {
+  margin: 8px 0 14px;
+}
+.compare .jobrow {
+  padding: 16px;
+}
+.jobrow > div {
+  min-width: 0;
+}
+.jobs .proof {
+  overflow-wrap: anywhere;
+}
+.questions .answerGrid aside.sheet {
+  height: auto;
+  background: white;
+  padding: 20px;
+}
+.questions .answerGrid .proof p {
+  margin: 10px 0;
+}
+.questions .answerGrid aside.sheet button:not(:disabled):hover {
+  background: #e9f6ef;
+}
+.questions .answerGrid .check {
+  align-items: start;
+}
+.questions .top label {
+  min-width: 0;
+}
+dialog {
+  padding: 0 clamp(16px, 3vw, 30px) 28px;
+}
+dialog > .top {
+  position: sticky;
+  top: 0;
+  background: #fff;
+  padding: 20px 0 14px;
+  z-index: 2;
+}
+dialog.resume .commit {
+  padding: 12px;
+  background: white;
+  box-shadow: 0 -8px 12px #163d4308;
+}
+dialog .suggestions button.chosen,
+dialog .suggestions button:not(:disabled):hover {
+  background: #e1f5ee;
+  color: #12594d;
+}
+dialog label,
+form,
+.dates > * {
+  min-width: 0;
+}
+dialog .drop {
+  padding: 20px;
+}
+.drop input {
+  max-width: 100%;
+}
+[role="alert"] {
+  overflow-wrap: anywhere;
+}
+.jump {
+  display: none;
+}
+@media (max-width: 1140px) {
+  .jump {
+    display: flex;
+  }
+  .welcome,
+  .answerGrid {
+    grid-template-columns: 1fr;
+  }
+  .next,
+  .intro {
+    padding: 28px;
+  }
+  .row {
+    grid-template-columns: 42px 1fr 112px 16px;
+  }
+  .row > small {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .mobileBar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 5%;
+    background: #102c35;
+    color: white;
+  }
+  .mobileBar .brand b {
+    color: #7de0c7;
+  }
+  .sidebar {
+    display: none;
+    position: static;
+    height: auto;
+    padding: 10px 5%;
+  }
+  .sidebar.expanded {
+    display: block;
+  }
+  .sidebar .brand {
+    display: none;
+  }
+  .sidebar nav,
+  .sidebar footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible;
+  }
+  .sidebar nav > button:first-child {
+    margin-bottom: 2px;
+  }
+  .sidebar button {
+    width: 100%;
+    white-space: normal;
+    text-align: left;
+  }
+  .sidebar footer {
+    margin: 10px 0;
+  }
+  header {
+    display: none;
+  }
+  .jobs header {
+    display: flex;
+    background: transparent;
+    border: none;
+    min-height: 0;
+    padding: 10px 5% 0;
+  }
+  .jobs header button {
+    background: transparent;
+  }
+  section {
+    margin: 22px auto 38px;
+  }
+  .compare article.sheet {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    max-height: none;
+  }
+  .jobs .jobTabs {
+    margin: 16px 0;
+  }
+  .jobs .sheet {
+    margin-top: 12px;
+  }
+}
+@media (max-width: 850px) {
+  .compare {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .sidebar nav,
+  .sidebar footer {
+    grid-template-columns: 1fr 1fr;
+  }
+  .sidebar button {
+    font-size: 13px;
+    padding: 9px 5px;
+    gap: 7px;
+  }
+  .sidebar button svg {
+    flex-shrink: 0;
+  }
+  .brand {
+    font-size: 19px;
+  }
+  .row {
+    grid-template-columns: 34px minmax(0, 1fr) 16px;
+    padding: 13px;
+    gap: 6px 10px;
+  }
+  .row .badge {
+    grid-column: 2;
+  }
+  .row > svg {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .row .icon {
+    height: 34px;
+    width: 34px;
+  }
+  .row .icon svg {
+    width: 19px;
+  }
+  .tools {
+    padding: 12px;
+  }
+  .tools .search,
+  .tools select,
+  .tools input {
+    width: 100%;
+    max-width: none;
+  }
+  .actions button {
+    padding: 10px 12px;
+  }
+  .jobs .jobTabs {
+    gap: 1px;
+    padding: 3px;
+  }
+  .jobs .jobTabs button {
+    padding: 10px 4px;
+    font-size: 13px;
+  }
+  .jobTabs button svg {
+    display: none;
+  }
+  .dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .jobs .top {
+    gap: 12px;
+  }
+  .compare .jobrow {
+    gap: 8px;
+    padding: 14px;
+  }
+  .clause {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .clause textarea {
+    grid-column: 1/-1;
+  }
+  .clause select {
+    padding: 8px;
+  }
+  .review .suggestions {
+    display: flex;
+    max-height: none;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    gap: 6px;
+  }
+  .review .suggestions button {
+    min-width: 152px;
+    max-height: 102px;
+    overflow: auto;
+    scroll-snap-align: start;
+  }
+  .intro,
+  .next {
+    padding: 22px;
+  }
+  .intro h2 {
+    font-size: 22px;
+  }
+  .importer .quote {
+    font-size: 14px;
+  }
+  .resume .commit {
+    gap: 6px;
+  }
+}
+@media (max-width: 345px) {
+  .jobs .jobTabs {
+    flex-wrap: wrap;
+  }
+}

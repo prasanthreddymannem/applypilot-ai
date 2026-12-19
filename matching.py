@@ -85,7 +85,9 @@ def parse(posting):
 def encoder():
     import onnxruntime as ort
     from tokenizers import Tokenizer
-    root = Path(__file__).parent / ".venv"
+    root = Path(__file__).parent / "models"
+    if not (root / "mini.onnx").is_file():
+        root = Path(__file__).parent / ".venv"
     tokenizer = Tokenizer.from_file(str(root/"tokenizer.json"))
     tokenizer.enable_padding()
     tokenizer.enable_truncation(max_length=128)

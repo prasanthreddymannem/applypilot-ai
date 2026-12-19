@@ -31,7 +31,13 @@ def extract(raw, kind):
                 if path.is_absolute() or ".." in path.parts or part.filename.endswith("vbaProject.bin"):
                     raise ValueError
         stream.seek(0)
-        for index, element in enumerate(Document(stream).iter_inner_content(), 1):
+        document = Document(stream)
+        if document.sections:
+            first = document.sections[0]
+            header = first.first_page_header if first.different_first_page_header_footer else first.header
+            for index, paragraph in enumerate(header.paragraphs, 1):
+                yield paragraph.text, f"Header paragraph {index}"
+        for index, element in enumerate(document.iter_inner_content(), 1):
             if isinstance(element, Table):
                 for number, row in enumerate(element.rows, 1):
                     for col, cell in enumerate(row.cells, 1):

@@ -2,7 +2,13 @@ import { useState, useEffect } from "react";
 type Grant = { id: string; origin?: string; label: string; stage: string };
 export function Pairings({
   api,
+  initial,
+  contacts,
+  onContacts,
 }: {
+  initial: string;
+  contacts: string[];
+  onContacts: () => void;
   api: (path: string, method?: string, body?: unknown) => Promise<any>;
 }) {
   const [jobs, setJobs] = useState<
@@ -11,6 +17,8 @@ export function Pairings({
   const [grants, setGrants] = useState<Grant[]>([]);
   const [code, setCode] = useState({ id: "", code: "" });
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [loading, setLoading] = useState(true);
   async function refresh() {
     setGrants(await api("pairings"));
   }
@@ -24,7 +32,9 @@ export function Pairings({
     }
   }
   useEffect(() => {
-    void act(async () => setJobs(await api("applications")));
+    void act(async () => setJobs(await api("applications"))).finally(() =>
+      setLoading(false),
+    );
     const interval = setInterval(
       () => void refresh().catch((e) => setError(String(e))),
       2500,
@@ -36,32 +46,87 @@ export function Pairings({
       onSubmit={(e) => {
         e.preventDefault();
         const application = new FormData(e.currentTarget).get("job");
+        setCopied(false);
         void act(async () =>
           setCode(await api("pairing-codes", "POST", { application })),
         );
       }}
     >
-      <p>
-        Load the extension folder in Chrome. Choose one saved job, then enter
-        the code in its side panel. Verify the extension ID before granting
-        access.
-      </p>
-      <label>
-        Application
-        <select name="job" required>
-          <option value="">Choose a saved job</option>
-          {Object.entries(jobs).map(([id, j]) => (
-            <option key={id} value={id}>
-              {j.company} · {j.role}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button>Create pairing code</button>
+      <details open={!grants.length}>
+        <summary>Install in Chrome</summary>
+        <ol>
+          <li>
+            Open <code>chrome://extensions</code> in Chrome and enable Developer
+            mode.
+          </li>
+          <li>
+            Click Load unpacked and choose the <strong>extension</strong> folder
+            inside ApplyPilot.
+          </li>
+          <li>
+            Pin ApplyPilot, then open it on the employer’s application page.
+          </li>
+        </ol>
+      </details>
+      <div className="quote">
+        <strong>Contact details</strong>
+        <p>
+          {contacts.length
+            ? contacts.join(" · ")
+            : "To fill contact fields, verify each contact and turn off Private for values you want to use."}
+        </p>
+        <button type="button" className="plain" onClick={onContacts}>
+          Review contacts
+        </button>
+      </div>
+      {!loading && !Object.keys(jobs).length ? (
+        <p>
+          Save a role in Applications first. Pairing connects the extension to
+          one saved job.
+        </p>
+      ) : (
+        <>
+          <p>
+            Enter the code in the extension’s side panel. Match its ID to the
+            request below before approving.
+          </p>
+          <label>
+            Application
+            <select
+              name="job"
+              required
+              key={Object.keys(jobs).length}
+              defaultValue={initial}
+            >
+              <option value="">Choose a saved job</option>
+              {Object.entries(jobs).map(([id, j]) => (
+                <option key={id} value={id}>
+                  {j.company} · {j.role}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button>Create pairing code</button>
+        </>
+      )}
       {grants.some((g) => g.id === code.id && g.stage === "code") && (
         <div className="quote">
           Valid for two minutes{" "}
           <strong data-testid="pair-code">{code.code}</strong>
+          <button
+            type="button"
+            className="plain"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(code.code);
+                setCopied(true);
+              } catch {
+                setError("Select and copy the code above.");
+              }
+            }}
+          >
+            {copied ? "Copied" : "Copy code"}
+          </button>
         </div>
       )}
       <small>

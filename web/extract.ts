@@ -19,6 +19,10 @@ const sections: Record<string, string> = {
   technologies: "Skill",
   "core competencies": "Skill",
   "tech stack": "Skill",
+  "tools and technologies": "Skill",
+  "tools & technologies": "Skill",
+  "technical proficiencies": "Skill",
+  toolbox: "Skill",
   education: "Education",
   "academic background": "Education",
   qualifications: "Education",
@@ -43,6 +47,8 @@ const sections: Record<string, string> = {
   references: "",
 };
 const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+const rolePattern =
+  /\b(engineer|analyst|developer|scientist|manager|designer|consultant|intern|architect|lead|specialist|director|administrator|technician)\b/i;
 
 const range =
   /\b((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?)\s*(?:[-–—]|to)\s*((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?|Present|Current|Now)\b/i;
@@ -62,6 +68,7 @@ export function extract(lines: Line[], file: string) {
   const results: Candidate[] = [];
   let section = "Contact",
     last: Candidate | undefined;
+  let precedingDate: Line | undefined;
   const seen = new Set<string>();
   for (const [index, line] of lines.entries()) {
     let text = line.text.trim();
@@ -69,6 +76,7 @@ export function extract(lines: Line[], file: string) {
     if (Object.hasOwn(sections, heading)) {
       section = sections[heading];
       last = undefined;
+      precedingDate = undefined;
       text = text
         .slice(text.indexOf(":") < 0 ? text.length : text.indexOf(":") + 1)
         .trim();
@@ -92,7 +100,10 @@ export function extract(lines: Line[], file: string) {
         end,
         details,
       ]).toLowerCase();
-      if (!title || seen.has(key)) return;
+      if (!title || seen.has(key)) {
+        last = undefined;
+        return;
+      }
       seen.add(key);
       last = {
         kind,
@@ -132,10 +143,24 @@ export function extract(lines: Line[], file: string) {
       )
         add("Contact", name, name, "Name");
     } else if (section === "Skill") {
-      for (const skill of text.replace(/^[^:]{1,30}:\s*/, "").split(/[,;|•]/))
+      for (const skill of text
+        .replace(/^[^:]{1,30}:\s*/, "")
+        .split(/[,;|•]|\s+\/\s+/))
         add("Skill", skill.trim());
     } else if (section) {
-      const dates = text.match(range);
+      const standalone = text.match(range)?.[0] === text;
+      if (
+        section === "Experience" &&
+        standalone &&
+        (!last || last.start) &&
+        !bullet
+      ) {
+        precedingDate = line;
+        continue;
+      }
+      const prefix = precedingDate;
+      precedingDate = undefined;
+      const dates = text.match(range) ?? prefix?.text.match(range);
       if (
         section === "Experience" &&
         last?.kind === "Experience" &&
@@ -143,9 +168,7 @@ export function extract(lines: Line[], file: string) {
         !last.start &&
         !bullet &&
         !dates &&
-        /\b(engineer|analyst|developer|scientist|manager|designer|consultant|intern|architect|lead|specialist)\b/i.test(
-          last.title,
-        ) &&
+        rolePattern.test(last.title) &&
         text.length <= 160 &&
         lines[index + 1]?.text.match(range)?.[0] === lines[index + 1]?.text
       ) {
@@ -157,7 +180,7 @@ export function extract(lines: Line[], file: string) {
         last &&
         last.kind === section &&
         section !== "Achievement" &&
-        (bullet || dates?.[0] === text)
+        (bullet || standalone)
       ) {
         if (dates) {
           last.start = normalize(dates[1]);
@@ -169,8 +192,19 @@ export function extract(lines: Line[], file: string) {
       }
       const parts = text
         .replace(range, "")
+        .replace(/\(\s*\)/g, "")
+        .trim()
+        .replace(/^[\s|,–—-]+/, "")
         .replace(/[\s|,–—-]+$/, "")
         .split(/\s*(?:\||,| @ | at | – | — | - )\s*/i);
+      if (
+        section === "Experience" &&
+        parts.length === 2 &&
+        !rolePattern.test(parts[0]) &&
+        rolePattern.test(parts[1])
+      ) {
+        parts.reverse();
+      }
       const title = parts.shift()?.trim() || text;
       add(
         section,
@@ -182,6 +216,7 @@ export function extract(lines: Line[], file: string) {
         dates ? normalize(dates[1]) : "",
         dates ? normalize(dates[2]) : "",
       );
+      if (prefix && last) last.excerpt = prefix.text + "\n" + last.excerpt;
     }
   }
   return results;

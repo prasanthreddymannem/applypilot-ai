@@ -24,7 +24,8 @@ import {
 import "./style.css";
 import { Jobs } from "./Jobs";
 import { Pairings } from "./Pairings";
-import { Puzzle } from "lucide-react";
+import { Puzzle, Menu, ArrowRight, FileUp, ListChecks } from "lucide-react";
+import "./workspace.css";
 import { ImportResume } from "./Import";
 import { GraduationCap, Contact, Upload } from "lucide-react";
 
@@ -75,6 +76,8 @@ type Row = Entry & {
 };
 type Session = { setup: boolean; logged: boolean; csrf: string };
 let csrf = "";
+const setupCode = new URLSearchParams(location.hash.slice(1)).get("setup");
+if (setupCode) history.replaceState(null, "", location.pathname);
 async function api(
   path: string,
   method = "GET",
@@ -89,8 +92,20 @@ async function api(
       ...headers,
     },
     body: JSON.stringify(body),
+  }).catch(() => {
+    throw Error(
+      "Couldn’t reach ApplyPilot. Keep the launcher open and try again.",
+    );
   });
   const value = await response.json().catch(() => null);
+  if (
+    response.status === 401 &&
+    path !== "sessions" &&
+    value?.detail?.startsWith("Session expired")
+  ) {
+    resetWorkspace();
+    throw Error("Please unlock your workspace.");
+  }
   if (!response.ok)
     throw Error(
       value?.detail || "Request failed. Check the local server and try again.",
@@ -117,6 +132,23 @@ function Badge({ row }: { row: Row }) {
 }
 function App() {
   const [jobs, setJobs] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [pairedJob, setPairedJob] = useState("");
+  const [workspaceVersion, setWorkspaceVersion] = useState(0);
+  const [visited, setVisited] = useState(false);
+  const [creating, setCreating] = useState(false);
+  function applications(create = false) {
+    setMenu(false);
+    setVisited(true);
+    setJobs(true);
+    setCreating(create);
+    window.scrollTo(0, 0);
+  }
+  function pair(job = "") {
+    setMenu(false);
+    setPairedJob(job);
+    setPanel("Browser extension");
+  }
   const [session, setSession] = useState<Session>();
   const [rows, setRows] = useState<Record<string, Row>>({});
   const [kind, setKind] = useState("");
@@ -168,7 +200,19 @@ function App() {
     setHistory([]);
   }
   const alert = error && <p role="alert">{error}</p>;
-  if (!session) return <main>{alert || "Opening workspace…"}</main>;
+  if (!session)
+    return (
+      <main className="gate">
+        {error ? (
+          <div className="card">
+            {alert}
+            <button onClick={() => void run(initialize)}>Retry</button>
+          </div>
+        ) : (
+          "Opening workspace…"
+        )}
+      </main>
+    );
   if (!session.logged)
     return (
       <div className="gate">
@@ -184,11 +228,18 @@ function App() {
           }}
         >
           <Brand />
-          <h1>{session.setup ? "Create your private bank" : "Welcome back"}</h1>
-          <p>Your career evidence stays on this device.</p>
-          {session.setup && (
+          <h1>{session.setup ? "Set up your workspace" : "Welcome back"}</h1>
+          <p>
+            {session.setup
+              ? "Save your experience once, then use it to compare jobs and answer screening questions."
+              : "Unlock your applications and career evidence on this computer."}
+          </p>
+          {session.setup && setupCode && !error && (
+            <input type="hidden" name="code" value={setupCode} />
+          )}
+          {session.setup && (!setupCode || error) && (
             <label>
-              Setup code from your terminal
+              Setup code shown in the launcher window
               <input required name="code" autoComplete="off" />
             </label>
           )}
@@ -306,9 +357,15 @@ function App() {
     const file = data.get("file") as File | null;
     void run(async () => {
       if (file?.size) {
-        const archive = JSON.parse(await file.text());
+        let archive;
+        try {
+          archive = JSON.parse(await file.text());
+        } catch {
+          throw Error("Choose a valid ApplyPilot JSON backup.");
+        }
         const result = await api("restores", "POST", { credentials, archive });
         await reload();
+        setWorkspaceVersion((v) => v + 1);
         setNotice("Restored " + result.count + " records.");
       } else {
         const archive = await api("exports", "POST", credentials);
@@ -326,12 +383,24 @@ function App() {
   }
   return (
     <div className="layout">
-      <aside>
+      <div className="mobileBar">
+        <Brand />
+        <button aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <Menu size={18} />
+          Menu
+        </button>
+      </div>
+      <aside
+        className={menu ? "sidebar expanded" : "sidebar"}
+        onClick={(event) => {
+          if ((event.target as Element).closest("button")) setMenu(false);
+        }}
+      >
         <Brand />
         <nav>
           <button
             className={jobs ? "active" : ""}
-            onClick={() => setJobs(true)}
+            onClick={() => applications()}
           >
             <BriefcaseBusiness size={18} />
             Applications
@@ -344,6 +413,7 @@ function App() {
                 key={item}
                 className={!jobs && kind === item ? "active" : ""}
                 onClick={() => {
+                  window.scrollTo(0, 0);
                   setJobs(false);
                   setKind(item);
                   setQuery("");
@@ -360,7 +430,7 @@ function App() {
           })}
         </nav>
         <footer>
-          <button onClick={() => setPanel("Browser extension")}>
+          <button onClick={() => pair()}>
             <Puzzle size={18} />
             Browser extension
           </button>
@@ -378,7 +448,7 @@ function App() {
             onClick={() =>
               void run(async () => {
                 await api("sessions/current", "DELETE");
-                location.reload();
+                resetWorkspace();
               })
             }
           >
@@ -387,9 +457,17 @@ function App() {
           </button>
         </footer>
       </aside>
-      {jobs ? (
-        <Jobs api={api} />
-      ) : (
+      {visited && (
+        <Jobs
+          key={workspaceVersion}
+          api={api}
+          visible={jobs}
+          creating={creating}
+          onPair={pair}
+          records={rows}
+        />
+      )}
+      {!jobs && (
         <main>
           <header>
             <span>
@@ -405,118 +483,180 @@ function App() {
                 <h1>
                   {kind ? labels[kinds.indexOf(kind)] : "Career Evidence Bank"}
                 </h1>
-                <p>
-                  {
-                    all.filter(([, r]) => r.status === "Verified" && !r.private)
-                      .length
-                  }{" "}
-                  of {all.length} records verified and available for reuse
-                </p>
-              </div>
-              <div className="actions">
-                <button
-                  className="secondary"
-                  onClick={() => setPanel("Import resume")}
-                >
-                  <Upload size={18} />
-                  Import resume
-                </button>
-                <button onClick={create}>
-                  <Plus size={18} />
-                  Add evidence
-                </button>
-              </div>
-            </div>
-            {!panel && alert}
-            {notice && <p role="status">{notice}</p>}
-            <div className="library">
-              <div className="tools">
-                <label className="search">
-                  <Search size={18} />
-                  <input
-                    aria-label="Search evidence"
-                    placeholder="Search evidence or sources"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                </label>
-                <select
-                  aria-label="Verification status"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                >
-                  <option value="">All statuses</option>
-                  {["Pending", "Verified", "Withdrawn"].map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              </div>
-              {visible.length ? (
-                <>
-                  {visible.map(([id, r]) => {
-                    const Icon = icons[kinds.indexOf(r.kind)];
-                    return (
-                      <button
-                        key={id}
-                        className="row"
-                        onClick={() => void run(() => open(id))}
-                      >
-                        <span className={"icon " + r.kind}>
-                          <Icon />
-                        </span>
-                        <div>
-                          <strong>
-                            {r.title}{" "}
-                            {r.private && (
-                              <LockKeyhole aria-label="Private" size={14} />
-                            )}
-                          </strong>
-                          <small>
-                            {r.kind} {r.context && " · " + r.context}
-                          </small>
-                        </div>
-                        <Badge row={r} />
-                        <small>
-                          v{r.version} ·{" "}
-                          {new Date(r.changed).toLocaleDateString()}
-                        </small>
-                        <ChevronRight size={17} />
-                      </button>
-                    );
-                  })}
-                </>
-              ) : (
-                <div className="empty">
-                  <div className="art">
-                    <BookOpen size={44} />
-                  </div>
-                  <h2>
-                    {all.length
-                      ? "No matching evidence"
-                      : "Start with one piece of work"}
-                  </h2>
+                {all.length > 0 && (
                   <p>
-                    {all.length
-                      ? "Try another category or search term."
-                      : "Capture a skill, a project or a result. Add its source, then verify it when you’re ready."}
+                    {
+                      all.filter(
+                        ([, r]) => r.status === "Verified" && !r.private,
+                      ).length
+                    }{" "}
+                    of {all.length} records verified and available for reuse
                   </p>
+                )}
+              </div>
+              {all.length > 0 && (
+                <div className="actions">
                   <button
                     className="secondary"
-                    onClick={
-                      all.length
-                        ? () => {
-                            setKind("");
-                            setFilter("");
-                            setQuery("");
-                          }
-                        : create
-                    }
+                    onClick={() => setPanel("Import resume")}
                   >
-                    {all.length ? "Clear filters" : "Add your first record"}
+                    <Upload size={18} />
+                    Import resume
+                  </button>
+                  <button onClick={create}>
+                    <Plus size={18} />
+                    Add evidence
                   </button>
                 </div>
               )}
             </div>
+            {!panel && alert}
+            {notice && <p role="status">{notice}</p>}
+            {!all.length && !kind ? (
+              <div className="welcome">
+                <div className="intro">
+                  <FileUp size={34} />
+                  <h2>Start with your resume</h2>
+                  <p>
+                    Upload a file or paste your resume. You’ll review each item
+                    before it’s saved.
+                  </p>
+                  <div className="actions">
+                    <button onClick={() => setPanel("Import resume")}>
+                      <Upload size={17} />
+                      Import resume
+                    </button>
+                    <button className="secondary" onClick={create}>
+                      <Plus size={17} />
+                      Add evidence
+                    </button>
+                  </div>
+                </div>
+                <div className="next">
+                  <ListChecks size={27} />
+                  <h3>How it works</h3>
+                  <p>
+                    Verify a skill or project to make it available for matching.
+                  </p>
+                  <p>
+                    Paste a job description to see which requirements you can
+                    support.
+                  </p>
+                  <p>
+                    Prepare answers, fill the form in Chrome and track your
+                    follow-up.
+                  </p>
+                  <button className="plain" onClick={() => applications(true)}>
+                    Start with a job <ArrowRight size={16} />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {all.some(
+                  ([, row]) => row.status === "Verified" && !row.private,
+                ) &&
+                  !visited && (
+                    <div className="nextAction">
+                      <span>Ready to compare a role with your evidence?</span>
+                      <button
+                        className="plain"
+                        onClick={() => applications(true)}
+                      >
+                        Add a job <ArrowRight size={16} />
+                      </button>
+                    </div>
+                  )}
+                <div className="library">
+                  <div className="tools">
+                    <label className="search">
+                      <Search size={18} />
+                      <input
+                        aria-label="Search evidence"
+                        placeholder="Search evidence or sources"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                      />
+                    </label>
+                    <select
+                      aria-label="Verification status"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                    >
+                      <option value="">All statuses</option>
+                      {["Pending", "Verified", "Withdrawn"].map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {visible.length ? (
+                    <>
+                      {visible.map(([id, r]) => {
+                        const Icon = icons[kinds.indexOf(r.kind)];
+                        return (
+                          <button
+                            key={id}
+                            className="row"
+                            onClick={() => void run(() => open(id))}
+                          >
+                            <span className={"icon " + r.kind}>
+                              <Icon />
+                            </span>
+                            <div>
+                              <strong>
+                                {r.title}{" "}
+                                {r.private && (
+                                  <LockKeyhole aria-label="Private" size={14} />
+                                )}
+                              </strong>
+                              <small>
+                                {r.kind} {r.context && " · " + r.context}
+                              </small>
+                            </div>
+                            <Badge row={r} />
+                            <small>
+                              v{r.version} ·{" "}
+                              {new Date(r.changed).toLocaleDateString()}
+                            </small>
+                            <ChevronRight size={17} />
+                          </button>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <div className="empty">
+                      <div className="art">
+                        <BookOpen size={44} />
+                      </div>
+                      <h2>
+                        {all.length
+                          ? "No matching evidence"
+                          : "Start with one piece of work"}
+                      </h2>
+                      <p>
+                        {all.length
+                          ? "Try another category or search term."
+                          : "Capture a skill, a project or a result. Add its source, then verify it when you’re ready."}
+                      </p>
+                      <button
+                        className="secondary"
+                        onClick={
+                          all.length
+                            ? () => {
+                                setKind("");
+                                setFilter("");
+                                setQuery("");
+                              }
+                            : create
+                        }
+                      >
+                        {all.length ? "Clear filters" : "Add your first record"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </section>
         </main>
       )}
@@ -540,7 +680,26 @@ function App() {
           </button>
         </div>
         {panel === "Browser extension" ? (
-          <Pairings api={api} />
+          <Pairings
+            api={api}
+            initial={pairedJob}
+            contacts={all
+              .filter(
+                ([, row]) =>
+                  row.kind === "Contact" &&
+                  row.status === "Verified" &&
+                  !row.private,
+              )
+              .map(([, row]) => row.context)
+              .filter(Boolean)}
+            onContacts={() => {
+              close();
+              setKind("Contact");
+              setJobs(false);
+              setFilter("");
+              setQuery("");
+            }}
+          />
         ) : panel === "Import resume" ? (
           <ImportResume
             existing={Object.values(rows)}
@@ -798,4 +957,9 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+function resetWorkspace() {
+  csrf = "";
+  root.render(<App key={crypto.randomUUID()} />);
+}
+resetWorkspace();

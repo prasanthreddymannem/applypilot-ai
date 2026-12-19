@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Upload, FileText } from "lucide-react";
 import { extract, type Candidate, type Line } from "./extract";
 import "./import.css";
@@ -30,6 +30,21 @@ export function ImportResume({
   lock: (value: boolean) => void;
 }) {
   const [text, setText] = useState("");
+  const [parser, setParser] = useState("checking");
+  async function checkFiles(prepare = false) {
+    const response = await fetch(
+      "/api/v1/imports/" + (prepare ? "prepare" : "status"),
+      { method: prepare ? "POST" : "GET", headers: { "X-Pilot": csrf } },
+    );
+    const result = await response.json();
+    if (!response.ok)
+      throw Error(result.detail || "Check that ApplyPilot is running.");
+    setParser(result.status);
+    if (prepare) setError("");
+  }
+  useEffect(() => {
+    void checkFiles().catch(() => setParser("unavailable"));
+  }, []);
   const [lines, setLines] = useState<Line[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [file, setFile] = useState("");
@@ -134,32 +149,51 @@ export function ImportResume({
       {!file ? (
         <>
           <p>
-            Review and correct suggestions before anything enters your bank. The
-            original file stays on your machine.
+            Only items you approve will be saved. Your original file stays on
+            this computer.
           </p>
-          <label className="drop">
-            <Upload />
-            Choose a PDF or DOCX
-            <input
-              type="file"
-              accept=".pdf,.docx"
-              disabled={working}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void attempt(() => read(f));
-              }}
-            />
-            <small>
-              10 MiB maximum · up to 20 PDF pages · Docker Desktop required for
-              files
-            </small>
-          </label>
+          {parser !== "ready" && parser !== "checking" && (
+            <div className="quote">
+              <strong>Paste text below to start immediately</strong>
+              <p>
+                {parser === "install"
+                  ? "File import needs a one-time download of the isolated document reader."
+                  : "For PDF or Word files, install or start Docker Desktop, then check again."}
+              </p>
+              <button
+                type="button"
+                disabled={working}
+                onClick={() =>
+                  void attempt(() => checkFiles(parser === "install"))
+                }
+              >
+                {parser === "install" ? "Set up file import" : "Check again"}
+              </button>
+            </div>
+          )}
+          {(parser === "ready" || parser === "checking") && (
+            <label className="drop">
+              <Upload />
+              Choose a PDF or DOCX
+              <input
+                type="file"
+                accept=".pdf,.docx"
+                disabled={working}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void attempt(() => read(f));
+                }}
+              />
+              <small>Up to 10 MiB · 20 PDF pages · text-based documents</small>
+            </label>
+          )}
           <label>
-            Or paste your resume
+            Paste your resume
             <textarea
               maxLength={150000}
-              rows={6}
+              rows={8}
+              placeholder="Copy your resume here, keeping section headings and line breaks."
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
@@ -203,7 +237,9 @@ export function ImportResume({
           </div>
           <p>
             Check reading order and missing fields. Columns, images and unusual
-            layouts may lose text. Select each item you approve.
+            layouts may lose text. Approve items individually, then import your
+            selection. Contacts start private. Clear Private only for values you
+            want available to autofill.
           </p>
           <details>
             <summary>Full extracted text · add a missed item</summary>
@@ -280,8 +316,12 @@ export function ImportResume({
                     }
                   }
                   update({ selected: !current.selected });
-                  if (!current.selected && active + 1 < items.length)
-                    setActive(active + 1);
+                  if (!current.selected) {
+                    const next = items.findIndex(
+                      (item, i) => i > active && !item.selected && !matches[i],
+                    );
+                    if (next >= 0) setActive(next);
+                  }
                 }}
               >
                 <div className="quote">
@@ -320,7 +360,11 @@ export function ImportResume({
                 {input("title", "Title or value", 120, true)}
                 {input(
                   "context",
-                  current.kind === "Experience" ? "Employer" : "Context",
+                  current.kind === "Experience"
+                    ? "Employer"
+                    : current.kind === "Contact"
+                      ? "Contact type (e.g. Email or First name)"
+                      : "Context",
                   160,
                   current.kind === "Experience",
                 )}

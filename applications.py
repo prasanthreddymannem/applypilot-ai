@@ -4,7 +4,8 @@ from typing import Literal, Annotated
 import json
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
+from urllib.parse import urlsplit,parse_qsl
 from matching import evaluate, parse
 from screening import Version, routes
 
@@ -51,6 +52,23 @@ class Application(Job):
     events: list[Event] = Field(min_length=1)
     questions: dict[UUID, Annotated[list[Version], Field(min_length=1)]] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def validate_history(self):
+        for history in self.questions.values():
+            if any(row.version != index for index,row in enumerate(history,1)):
+                raise ValueError("Answer history has missing or out-of-order versions.")
+        return self
+
+
+def posting_url(value):
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return value  # Preserve access to older records with invalid URLs.
+    params = sorted((name,val) for name,val in parse_qsl(parts.query,keep_blank_values=True)
+                    if not name.lower().startswith("utm_") and name.lower() not in {"gh_src","lever-source","gclid"})
+    return parts.scheme,parts.netloc.lower(),parts.path.rstrip("/"),params,parts.fragment
+
 
 def applications(db):
     return {key:json.loads(raw) for key,raw in db.exec_driver_sql("SELECT id,payload FROM applications")}
@@ -77,6 +95,13 @@ def install(app,engine,api):
 
     @app.post(path)
     def create(body:Job, key:UUID, repeat:bool=False):
+        if body.url:
+            try:
+                parts = urlsplit(body.url)
+                if not parts.hostname or parts.port == 0:
+                    raise ValueError
+            except ValueError:
+                raise HTTPException(422,"Enter a valid posting URL or leave it empty.")
         job=body.model_dump()
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
@@ -87,9 +112,13 @@ def install(app,engine,api):
                 return existing[str(key)]
             for old in existing.values():
                 same_company=body.company.casefold()==old["company"].casefold()
-                same_url=body.url and body.url.split("?")[0].rstrip("/")==old["url"].split("?")[0].rstrip("/")
-                same_id=body.requisition and body.requisition==old["requisition"]
-                if not repeat and (same_url or same_company and (same_id or old["posting"]==body.posting)):
+                if body.requisition and old["requisition"]:
+                    duplicate = same_company and body.requisition == old["requisition"]
+                elif body.url and old["url"]:
+                    duplicate = posting_url(body.url)==posting_url(old["url"])
+                else:
+                    duplicate = same_company and old["posting"]==body.posting and body.role.casefold()==old["role"].casefold()
+                if not repeat and duplicate:
                     raise HTTPException(409,"Already saved. Create a separate application attempt?")
             job["events"]=[Event(stage="Saved",at=datetime.now(UTC),evidence=[]).model_dump(mode="json")]
             db.exec_driver_sql("INSERT INTO applications VALUES(?,?)",(str(key),json.dumps(job)))

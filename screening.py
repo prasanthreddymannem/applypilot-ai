@@ -121,6 +121,10 @@ def words(text):
         "did",
         "work",
         "experience",
+        "used",
+        "using",
+        "give",
+        "which",
         "this",
     }
 

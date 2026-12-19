@@ -68,8 +68,14 @@ try {
   await ui.goto("http://127.0.0.1:18767");
   await ui.locator("[name=password]").fill("test-workspace-only");
   await ui.getByRole("button", { name: "Unlock workspace" }).click();
-  await ui.getByText("Browser extension", { exact: true }).click();
-  await ui.locator("select[name=job]").selectOption({ index: 1 });
+  await ui.getByRole("button", { name: "Applications", exact: true }).click();
+  await ui.locator(".jobrow").first().click();
+  await ui.getByRole("button", { name: "Connect extension" }).click();
+  await ui
+    .locator("select[name=job] option")
+    .nth(1)
+    .waitFor({ state: "attached" });
+  assert.ok(await ui.locator("select[name=job]").inputValue());
   await ui.getByText("Create pairing code").click();
   const code = await ui.getByTestId("pair-code").innerText();
   panel = await browser.newPage();
@@ -153,6 +159,22 @@ try {
   await page.bringToFront();
   await press("#scan");
   await panel.getByText(/Pairing unavailable/).waitFor();
+  await ui.getByRole("button", { name: "Close", exact: true }).click();
+  await ui.getByRole("button", { name: "Questions", exact: true }).click();
+  await ui.getByLabel("Saved questions").selectOption({ index: 1 });
+  await ui.getByLabel("Response", { exact: true }).waitFor();
+  assert.equal(
+    await ui.getByLabel("Response", { exact: true }).inputValue(),
+    "I reverted the release.",
+  );
+  await ui.getByRole("button", { name: "Track", exact: true }).click();
+  await ui.getByLabel("I submitted").check();
+  await ui.getByRole("button", { name: "Insert approved answers" }).click();
+  await ui.getByText(/Review these answers/).waitFor();
+  assert.match(
+    await ui.getByLabel("Final answers").inputValue(),
+    /I reverted the release/,
+  );
   console.log(
     "Pairing, preview, selection, readback, undo, screening, revocation passed",
   );

@@ -30,6 +30,7 @@ from sqlalchemy.exc import OperationalError
 
 ORIGIN = "http://127.0.0.1:8765"
 API = "/api/v1"
+PARSER_IMAGE = "applypilot-parser:m2.1"
 passwords = PasswordHasher()
 
 
@@ -112,11 +113,22 @@ def migrate(conn):
     command.upgrade(config, "head")
 
 
-def identity(row):
+def identity(row, *, import_skill=False):
     fields = [row.kind, row.title]
-    if row.kind != "Skill":
+    if row.kind != "Skill" or not import_skill:
         fields.extend([row.context, row.start, row.end, row.details, row.outcome])
     return tuple(" ".join(field.casefold().split()) for field in fields)
+
+
+def reject_duplicate(db, entry, exclude=None):
+    signature = identity(entry)
+    current = db.exec_driver_sql(
+        "SELECT id,payload FROM revisions WHERE (id,version) IN "
+        "(SELECT id,max(version) FROM revisions GROUP BY id)"
+    )
+    for ident, raw in current:
+        if ident != str(exclude) and identity(Revision.model_validate_json(raw)) == signature:
+            raise HTTPException(409, "This record already exists. Edit the existing record or provide distinct details.")
 
 
 def create_app(folder: Path):
@@ -209,6 +221,8 @@ def create_app(folder: Path):
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
             if setup:
+                if not body.password.strip():
+                    raise HTTPException(422, "Choose a password containing more than whitespace.")
                 if not app.state.setup or not hmac.compare_digest(body.code.encode(), app.state.setup.encode()):
                     raise HTTPException(403, "Check the setup code in your terminal.")
                 db.exec_driver_sql("INSERT INTO owner VALUES(1,?)", (passwords.hash(body.password),))
@@ -246,6 +260,47 @@ def create_app(folder: Path):
 
     parser_lock = Lock()
 
+    def parser_ready():
+        try:
+            local = subprocess.run(
+                ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                capture_output=True, text=True, timeout=6,
+            )
+            if not local.stdout.strip().startswith(("npipe://", "unix://")):
+                return "unavailable"
+            result = subprocess.run(
+                ["docker", "image", "inspect", PARSER_IMAGE],
+                capture_output=True, timeout=8,
+            )
+            if result.returncode == 0:
+                return "ready"
+            if b"no such image" in result.stderr.lower() or b"no such object" in result.stderr.lower():
+                return "install"
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return "unavailable"
+
+    @app.get(API+"/imports/status")
+    def import_status():
+        return {"status":parser_ready()}
+
+    @app.post(API+"/imports/prepare")
+    def prepare_parser():
+        if not parser_lock.acquire(blocking=False):
+            raise HTTPException(429, "File setup is already in progress.")
+        try:
+            if parser_ready()=="install":
+                subprocess.run(["docker","build","-t",PARSER_IMAGE,
+                                str(Path(__file__).parent/"parser")],
+                               capture_output=True, timeout=240, check=True)
+            if parser_ready()!="ready":
+                raise HTTPException(503, "Start Docker Desktop, then try again or paste your resume.")
+            return {"status":"ready"}
+        except (OSError, subprocess.SubprocessError):
+            raise HTTPException(503,"File setup failed. Check Docker and your connection or paste text.")
+        finally:
+            parser_lock.release()
+
     @app.post(API+"/imports/{kind}/extract")
     async def extract(request: Request, kind: Literal["pdf", "docx"]):
         if not parser_lock.acquire(blocking=False):
@@ -257,10 +312,12 @@ def create_app(folder: Path):
                 if len(raw) > 10 * 1024**2:
                     raise HTTPException(413, "Choose a file under 10 MiB.")
             name = "applypilot-" + uuid4().hex
+            if await run_in_threadpool(parser_ready)!="ready":
+                raise HTTPException(503,"File import is unavailable. Check Docker Desktop or paste text.")
             args = ["docker", "run", "--rm", "--pull=never", "--name", name,
                     "--network=none", "--read-only", "--cap-drop=ALL", "--log-driver=none",
                     "--security-opt=no-new-privileges", "--memory=512m", "--memory-swap=512m",
-                    "--pids-limit=32", "--cpus=1", "-i", "applypilot-parser:m2", kind]
+                    "--pids-limit=32", "--cpus=1", "-i", PARSER_IMAGE, kind]
             try:
                 result = await run_in_threadpool(subprocess.run, args, input=bytes(raw),
                                                  capture_output=True, timeout=20)
@@ -294,12 +351,12 @@ def create_app(folder: Path):
                 if receipt.digest != fingerprint:
                     raise HTTPException(409, "This review was already saved. Refresh the bank.")
                 return {"added": receipt.added}
-            known = {identity(Revision.model_validate_json(row[0])) for row in db.exec_driver_sql(
+            known = {identity(Revision.model_validate_json(row[0]), import_skill=True) for row in db.exec_driver_sql(
                 "SELECT payload FROM revisions WHERE (id,version) IN "
                 "(SELECT id,max(version) FROM revisions GROUP BY id)")}
             added = 0
             for item in batch.selected:
-                signature = identity(item)
+                signature = identity(item, import_skill=True)
                 if signature in known:
                     continue
                 key = uuid4()
@@ -335,6 +392,7 @@ def create_app(folder: Path):
                 if row.version == 1 and row.content() == body.model_dump():
                     return row
                 raise HTTPException(409, "This request ID was already used.")
+            reject_duplicate(db,body)
             row = Revision(**body.model_dump(), version=1, changed=datetime.now(UTC), status="Pending")
             save(db, key, row)
             return row
@@ -356,6 +414,7 @@ def create_app(folder: Path):
             if request.method == "PATCH":
                 if not body or body.model_dump() == data:
                     raise HTTPException(422, "Make a change before saving.")
+                reject_duplicate(db,body,key)
                 data = body.model_dump()
                 status = "Pending"
             else:
@@ -370,6 +429,7 @@ def create_app(folder: Path):
     @app.post(API+"/exports")
     def export(body: Credentials):
         with engine.connect() as db:
+            db.exec_driver_sql("BEGIN")
             authenticate(db, body.password)
             records = {}
             for key, payload in db.exec_driver_sql("SELECT id,payload FROM revisions ORDER BY version"):

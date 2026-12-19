@@ -38,7 +38,21 @@ try {
   }
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(12000);
+  async function narrow(label) {
+    await page.setViewportSize({ width: 360, height: 790 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    assert.equal(overflow, 0, label);
+    if (process.env.PILOT_VISUAL)
+      await page.screenshot({ path: "build/" + label + ".png" });
+  }
+  async function wide(label) {
+    await page.setViewportSize({ width: 1340, height: 850 });
+    if (process.env.PILOT_VISUAL)
+      await page.screenshot({ path: "build/" + label + ".png" });
+  }
   page.on("pageerror", console.error);
   await page.goto("http://127.0.0.1:18766");
   const click = (name) =>
@@ -47,6 +61,14 @@ try {
   await fill("Setup code", String(code).trim());
   await fill("Workspace password", "fictional-only-passphrase");
   await click("Create workspace");
+  await page.getByText("Start with your resume").waitFor();
+  await narrow("welcome-mobile");
+  await click("Menu");
+  await page
+    .getByRole("button", { name: "Applications", exact: true })
+    .waitFor();
+  await click("Menu");
+  await wide("welcome");
   if (process.env.TEST_IMPORT) {
     for (const kind of ["pdf", "docx"]) {
       const buffer = execFileSync(".venv/Scripts/python.exe", [
@@ -114,7 +136,7 @@ try {
   await page.getByText("Postgres", { exact: true }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await click("Delete evidence");
-  await page.getByText("Start with one piece of work").waitFor();
+  await page.getByText("Start with your resume").waitFor();
   await click("Backup and restore");
   await fill("Workspace password", "fictional-only-passphrase");
   await page
@@ -138,8 +160,17 @@ try {
     "Company: Example\nRole: Software Engineer\nRequired: Postgres, Kubernetes\nPreferred: Java",
   );
   await click("Extract requirements");
+  await page.getByText("Review job details").waitFor();
+  await narrow("review-mobile");
+  await wide("review");
   await click("Save and compare");
   await page.getByLabel("Used in application").first().check();
+  await narrow("fit-mobile");
+  await page.getByRole("button", { name: "All jobs" }).waitFor();
+  await wide("fit");
+  await page.getByRole("button", { name: /All evidence/ }).click();
+  await click("Applications");
+  assert.ok(await page.getByLabel("Used in application").first().isChecked());
   await click("Questions");
   await fill("Screening question", "Describe your Postgres work.");
   await click("Find evidence");
@@ -150,10 +181,17 @@ try {
   await page.getByLabel("I checked the facts").check();
   await click("Approve answer");
   await page.getByText("Approved for this question.").waitFor();
+  await narrow("questions-mobile");
+  await wide("questions");
   await click("Track");
   await page.getByLabel("I submitted").check();
   await fill("Resume filename", "backend-v2.pdf");
-  await fill("Final answers", "I recovered checkout.");
+  await click("Insert approved answers");
+  await page.getByText(/Review these answers/).waitFor();
+  assert.match(
+    await page.getByLabel("Final answers").inputValue(),
+    /Indexed slow queries/,
+  );
   await click("Save update");
   await page.getByText("Submission record").waitFor();
   await page.reload();
@@ -161,6 +199,7 @@ try {
   await page.getByRole("button", { name: /Software Engineer/ }).click();
   await click("History");
   await page.getByText(/backend-v2/).waitFor();
+  await page.getByText(/Answers · Describe your Postgres work/).waitFor();
   await click("All jobs");
   await click("Add job");
   await fill(

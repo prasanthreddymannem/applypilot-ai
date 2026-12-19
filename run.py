@@ -1,10 +1,32 @@
+import sys
+import webbrowser
 from pathlib import Path
+
 import uvicorn
-from bank import create_app
+
+from bank import ORIGIN, create_app
+
+
+class DesktopServer(uvicorn.Server):
+    async def startup(self, sockets=None):
+        await super().startup(sockets)
+        if not self.started:
+            return
+        print(
+            f"ApplyPilot is running at {ORIGIN}. Keep this window open. Press Ctrl+C to quit.",
+            flush=True,
+        )
+        code = self.config.app.state.setup
+        if code:
+            print("First-run setup code:", code, flush=True)
+        if "--open" in sys.argv:
+            webbrowser.open(ORIGIN + (f"/#setup={code}" if code else "/"))
+
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parent
+    if not (root / "dist/index.html").exists():
+        sys.exit("The interface is missing. Launch ApplyPilot using start.py.")
     app = create_app(root / "data")
-    if app.state.setup:
-        print("First-run setup code:", app.state.setup, flush=True)
-    uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False)
+    config = uvicorn.Config(app, host="127.0.0.1", port=8765, access_log=False)
+    DesktopServer(config).run()

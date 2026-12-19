@@ -1,5 +1,16 @@
 import { useEffect, useState, useRef } from "react";
-import { Plus, ArrowLeft, Trash2, CalendarDays } from "lucide-react";
+import {
+  Plus,
+  ArrowLeft,
+  Trash2,
+  CalendarDays,
+  Puzzle,
+  MapPin,
+  MessagesSquare,
+  ClipboardList,
+  History,
+  FileText,
+} from "lucide-react";
 import "./jobs.css";
 import { Questions } from "./Questions";
 type Requirement = {
@@ -62,7 +73,18 @@ const initial: Job = {
 const last = (j: Job) => j.events[j.events.length - 1];
 export function Jobs({
   api,
+  visible,
+  creating,
+  onPair,
+  records,
 }: {
+  visible: boolean;
+  creating: boolean;
+  onPair: (id: string) => void;
+  records: Record<
+    string,
+    { version: number; status: string; private: boolean }
+  >;
   api: (
     path: string,
     method?: string,
@@ -73,7 +95,7 @@ export function Jobs({
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [draft, setDraft] = useState(initial);
   const [id, setId] = useState("");
-  const [page, setPage] = useState("Applications");
+  const [page, setPage] = useState(creating ? "New job" : "Applications");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [fit, setFit] = useState<Fit[]>([]);
@@ -84,7 +106,13 @@ export function Jobs({
   const [stage, setStage] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [focus, setFocus] = useState(0);
-  const draftId = useRef("");
+  const draftId = useRef<string>(crypto.randomUUID());
+  const answers = useRef<HTMLTextAreaElement>(null);
+  const [questionDirty, setQuestionDirty] = useState(false);
+  const [trackingDirty, setTrackingDirty] = useState(false);
+  const [answersMessage, setAnswersMessage] = useState("");
+  const [bankVersion, setBankVersion] = useState(records);
+  const needsRefresh = bankVersion !== records;
   const job = jobs[id];
   async function run(fn: () => Promise<void>) {
     setError("");
@@ -103,22 +131,88 @@ export function Jobs({
   useEffect(() => {
     void run(load);
   }, []);
-  function list() {
+  useEffect(() => {
+    if (visible) window.scrollTo(0, 0);
+  }, [page, visible]);
+  useEffect(() => {
+    if (
+      !questionDirty &&
+      !trackingDirty &&
+      !((page === "New job" || page === "Review") && draft.posting)
+    )
+      return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [questionDirty, trackingDirty, page, draft.posting]);
+  function list(deleted = false) {
+    if (
+      !deleted &&
+      (questionDirty ||
+        trackingDirty ||
+        ((page === "New job" || page === "Review") && draft.posting)) &&
+      !confirm("Leave this job and discard unsaved changes?")
+    )
+      return;
+    setQuestionDirty(false);
+    setTrackingDirty(false);
+    setAnswersMessage("");
     setPage("Applications");
     setId("");
     void run(load);
   }
-  async function open(key: string, current: Job) {
+  async function open(key: string, current: Job, refresh = false) {
     setPage("Fit");
     setId(key);
-    setSelected({});
-    setStage(last(current).stage);
-    setSubmitted(false);
+    if (!refresh) {
+      setSelected({});
+      setStage(last(current).stage);
+      setSubmitted(false);
+    } else {
+      setSelected((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(
+            ([k, v]) =>
+              records[k]?.version === v &&
+              records[k].status === "Verified" &&
+              !records[k].private,
+          ),
+        ),
+      );
+    }
     setFit([]);
     setFocus(0);
     const result = await api("applications/" + key + "/matches");
     setFit(result.matches);
     setSemantic(result.semantic);
+    setBankVersion(records);
+  }
+  async function includeAnswers() {
+    const data: Record<
+      string,
+      { question: string; text: string; stale: boolean; approved: boolean }
+    > = await api("applications/" + id + "/questions");
+    const currentAnswers = Object.values(data).filter(
+      (a) => a.approved && !a.stale,
+    );
+    const input = answers.current;
+    if (!input) return;
+    const additions = currentAnswers
+      .map((a) => a.question + "\n" + a.text)
+      .filter((block) => !input.value.includes(block));
+    if (!additions.length) {
+      setAnswersMessage(
+        currentAnswers.length
+          ? "These answers are already included."
+          : "No current approved answers. Review and approve your responses in Questions first.",
+      );
+      return;
+    }
+    input.value = [input.value, ...additions].filter(Boolean).join("\n\n");
+    setAnswersMessage(
+      "Review these answers against what you actually sent. Remove any you didn’t use.",
+    );
+    setTrackingDirty(true);
   }
   async function save() {
     const { events, ...payload } = draft;
@@ -161,11 +255,11 @@ export function Jobs({
         last(b).at.localeCompare(last(a).at),
     );
   return (
-    <main className="jobs">
+    <main className="jobs" hidden={!visible}>
       <header>
         Workspace / Applications{" "}
         {page !== "Applications" && (
-          <button className="plain" disabled={busy} onClick={list}>
+          <button className="plain" disabled={busy} onClick={() => list()}>
             <ArrowLeft size={16} />
             All jobs
           </button>
@@ -176,7 +270,13 @@ export function Jobs({
         {page === "Applications" ? (
           <>
             <div className="top">
-              <h1>Applications</h1>
+              <div>
+                <h1>Applications</h1>
+                <p>
+                  Open a role to compare evidence, prepare answers or update its
+                  status.
+                </p>
+              </div>
               <button
                 disabled={busy}
                 onClick={() => {
@@ -259,7 +359,13 @@ export function Jobs({
               });
             }}
           >
-            <h1>{page}</h1>
+            <h1>{page === "Review" ? "Review job details" : "Add a job"}</h1>
+            {page === "New job" && (
+              <p>
+                Paste the full posting. Include the company and role if
+                available. You can correct the details before saving.
+              </p>
+            )}
             <label>
               Job description
               <textarea
@@ -280,9 +386,12 @@ export function Jobs({
                     (key, i) => (
                       <label key={key}>
                         {
-                          ["Company", "Role", "Posting URL", "Requisition ID"][
-                            i
-                          ]
+                          [
+                            "Company *",
+                            "Role *",
+                            "Posting URL (optional)",
+                            "Requisition ID (optional)",
+                          ][i]
                         }
                         <input
                           required={i < 2}
@@ -385,42 +494,82 @@ export function Jobs({
         ) : (
           job && (
             <>
-              <p>
-                {job.company} · {last(job).stage}
-              </p>
-              <h1>{job.role}</h1>
-              <div className="actions">
+              <div className="top">
+                <div>
+                  <p className="employer">
+                    {job.company}{" "}
+                    <span className="badge">{last(job).stage}</span>
+                  </p>
+                  <h1>{job.role}</h1>
+                </div>
+                <button className="secondary" onClick={() => onPair(id)}>
+                  <Puzzle size={16} />
+                  Connect extension
+                </button>
+              </div>
+              <div className="actions jobTabs">
                 {["Fit", "Questions", "Track", "History", "Posting"].map(
-                  (tab) => (
-                    <button
-                      key={tab}
-                      disabled={busy}
-                      className={page === tab ? "" : "secondary"}
-                      onClick={() => setPage(tab)}
-                    >
-                      {tab}
-                    </button>
-                  ),
+                  (tab, i) => {
+                    const Icon = [
+                      MapPin,
+                      MessagesSquare,
+                      ClipboardList,
+                      History,
+                      FileText,
+                    ][i];
+                    return (
+                      <button
+                        key={tab}
+                        disabled={busy}
+                        className={page === tab ? "" : "secondary"}
+                        aria-pressed={page === tab}
+                        onClick={() => setPage(tab)}
+                      >
+                        <Icon size={16} />
+                        {tab}
+                      </button>
+                    );
+                  },
                 )}
               </div>
               <div hidden={page !== "Questions"}>
-                <Questions key={id} api={api} id={id} />
+                <Questions
+                  key={id}
+                  api={api}
+                  id={id}
+                  active={visible && page === "Questions"}
+                  onDirty={setQuestionDirty}
+                />
               </div>
               {page === "Fit" && (
                 <>
+                  {needsRefresh && (
+                    <p role="status">
+                      Your evidence changed. Refresh matches to compare the
+                      latest versions.
+                    </p>
+                  )}
+                  {!Object.values(records).some(
+                    (r) => r.status === "Verified" && !r.private,
+                  ) && (
+                    <p className="quote">
+                      Add and verify experience in All evidence, then return
+                      here and refresh matches. Your job is saved.
+                    </p>
+                  )}
                   <div className="top">
                     <small>
                       {busy
                         ? "Checking verified evidence…"
                         : semantic
-                          ? "Local MiniLM + exact terms"
-                          : "Exact terms and related tools"}{" "}
+                          ? "Local semantic search"
+                          : "Keyword search"}{" "}
                       · {Object.keys(selected).length} selected for submission
                     </small>
                     <button
                       disabled={busy}
                       className="plain"
-                      onClick={() => void run(() => open(id, job))}
+                      onClick={() => void run(() => open(id, job, true))}
                     >
                       Refresh matches
                     </button>
@@ -431,6 +580,7 @@ export function Jobs({
                         <button
                           key={i}
                           className={"jobrow " + (i === focus ? "picked" : "")}
+                          aria-pressed={i === focus}
                           onClick={() => setFocus(i)}
                         >
                           <div>
@@ -486,6 +636,7 @@ export function Jobs({
                 <form
                   key={job.events.length}
                   className="sheet"
+                  onChange={() => setTrackingDirty(true)}
                   onSubmit={(e) => {
                     e.preventDefault();
                     const data = new FormData(e.currentTarget);
@@ -509,6 +660,8 @@ export function Jobs({
                         { "If-Match": String(job.events.length) },
                       );
                       setJobs({ ...jobs, [id]: result });
+                      setTrackingDirty(false);
+                      setAnswersMessage("");
                       setPage("History");
                       setSubmitted(false);
                       setSelected({});
@@ -566,8 +719,24 @@ export function Jobs({
                       </label>
                       <label>
                         Final answers
-                        <textarea name="answers" rows={5} />
+                        <textarea
+                          ref={answers}
+                          name="answers"
+                          rows={5}
+                          maxLength={12000}
+                        />
                       </label>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void run(includeAnswers)}
+                      >
+                        Insert approved answers
+                      </button>
+                      {answersMessage && (
+                        <small role="status">{answersMessage}</small>
+                      )}
                     </>
                   )}
                   <button disabled={busy}>Save update</button>
@@ -628,7 +797,7 @@ export function Jobs({
                           await api("applications/" + id, "DELETE", undefined, {
                             "If-Match": String(job.events.length),
                           });
-                          list();
+                          list(true);
                         });
                     }}
                   >

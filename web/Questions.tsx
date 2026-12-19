@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { CheckCircle, Copy, Search, Plus } from "lucide-react";
 import "./questions.css";
 
@@ -42,6 +42,8 @@ type Review = {
 };
 type Props = {
   id: string;
+  active: boolean;
+  onDirty: (value: boolean) => void;
   api: (
     path: string,
     method?: string,
@@ -60,7 +62,7 @@ const empty: Answer = {
   version: 0,
   parent: null,
 };
-export function Questions({ id, api }: Props) {
+export function Questions({ id, api, active, onDirty }: Props) {
   const path = "applications/" + id + "/questions";
   const [library, setLibrary] = useState<Record<string, Answer>>({});
   const [draft, setDraft] = useState(empty);
@@ -72,6 +74,8 @@ export function Questions({ id, api }: Props) {
   const [dirty, setDirty] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [notice, setNotice] = useState("");
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const support = useRef<HTMLElement>(null);
   const remaining = draft.limit - Array.from(draft.text).length;
   const linked = review?.evidence.filter((r) => draft.sources[r.id]) ?? [];
   const facts = linked
@@ -103,9 +107,39 @@ export function Questions({ id, api }: Props) {
     setLibrary(values);
     return values;
   }
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useEffect(() => {
-    void run(reload);
-  }, [id]);
+    if (!active) return;
+    let live = true;
+    const sync = async () => {
+      try {
+        const saved = await api(path);
+        if (!live) return;
+        setLibrary(saved);
+        if (
+          saved[key] &&
+          (saved[key].version !== draft.version || saved[key].stale) &&
+          draft.approved
+        ) {
+          setDraft((previous) => ({ ...previous, approved: false }));
+          setNotice(
+            "This answer or its sources changed. Reopen it from Saved questions.",
+          );
+        }
+      } catch (e) {
+        if (live)
+          setError(
+            e instanceof Error ? e.message : "Could not refresh questions.",
+          );
+      }
+    };
+    void sync();
+    window.addEventListener("focus", sync);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", sync);
+    };
+  }, [active, path, key, draft.version, draft.approved]);
   function edit(change: Partial<Answer>) {
     setDraft({ ...draft, ...change, approved: false, reusable: false });
     setNotice("");
@@ -158,6 +192,7 @@ export function Questions({ id, api }: Props) {
       parent: answer.id,
       origin: "Previous answer",
     });
+    editor.current?.focus();
   }
   async function save(approved: boolean) {
     const { version, stale, updated, ...body } = draft;
@@ -180,7 +215,13 @@ export function Questions({ id, api }: Props) {
         <select
           aria-label="Saved questions"
           disabled={busy}
-          value={library[key] ? key : ""}
+          value={
+            library[key] &&
+            library[key].version === draft.version &&
+            !library[key].stale
+              ? key
+              : ""
+          }
           onChange={(e) => {
             if (e.target.value) open(library[e.target.value], e.target.value);
           }}
@@ -204,6 +245,13 @@ export function Questions({ id, api }: Props) {
           New question
         </button>
       </div>
+      {!review && (
+        <p>
+          Paste a question from the form. You can reuse a previous answer or
+          start from verified examples, then edit and approve the wording for
+          this role.
+        </p>
+      )}
       <form
         className="sheet"
         onSubmit={(e) => {
@@ -260,6 +308,13 @@ export function Questions({ id, api }: Props) {
               {review.intent} · {draft.origin}
             </small>
             <h2>Your answer</h2>
+            <button
+              type="button"
+              className="secondary jump"
+              onClick={() => support.current?.scrollIntoView()}
+            >
+              View evidence and previous answers
+            </button>
             {review.starter && !draft.text && (
               <button
                 className="secondary"
@@ -284,6 +339,7 @@ export function Questions({ id, api }: Props) {
               Response
               <textarea
                 aria-label="Response"
+                ref={editor}
                 rows={10}
                 disabled={busy}
                 value={draft.text}
@@ -293,7 +349,9 @@ export function Questions({ id, api }: Props) {
             </label>
             <small className={remaining < 0 ? "danger" : ""}>
               {remaining} characters remaining ·{" "}
-              {Object.keys(draft.sources).length} sources linked
+              {Object.keys(draft.sources).length}{" "}
+              {Object.keys(draft.sources).length === 1 ? "source" : "sources"}{" "}
+              linked
             </small>
             {unmatched.length > 0 && (
               <p className="quote">
@@ -410,7 +468,13 @@ export function Questions({ id, api }: Props) {
               </details>
             )}
           </article>
-          <aside className="sheet">
+          <aside ref={support} className="sheet">
+            <button
+              className="secondary jump"
+              onClick={() => editor.current?.focus()}
+            >
+              Back to answer
+            </button>
             <h3>Role context</h3>
             {review.context.length ? (
               review.context.map((text, i) => <p key={i}>{text}</p>)
@@ -468,6 +532,7 @@ export function Questions({ id, api }: Props) {
                         ? "Previous answer"
                         : "Evidence excerpts",
                     });
+                    editor.current?.focus();
                   }}
                 >
                   Insert exact excerpt
