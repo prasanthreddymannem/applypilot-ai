@@ -140,6 +140,16 @@ try {
   await click("Extract requirements");
   await click("Save and compare");
   await page.getByLabel("Used in application").first().check();
+  await click("Questions");
+  await fill("Screening question", "Describe your Postgres work.");
+  await click("Find evidence");
+  await click("Insert exact excerpt");
+  await click("Save draft");
+  await page.getByText("Draft saved.").waitFor();
+  await page.getByLabel("Suggest on similar").check();
+  await page.getByLabel("I checked the facts").check();
+  await click("Approve answer");
+  await page.getByText("Approved for this question.").waitFor();
   await click("Track");
   await page.getByLabel("I submitted").check();
   await fill("Resume filename", "backend-v2.pdf");
@@ -151,6 +161,26 @@ try {
   await page.getByRole("button", { name: /Software Engineer/ }).click();
   await click("History");
   await page.getByText(/backend-v2/).waitFor();
+  await click("All jobs");
+  await click("Add job");
+  await fill(
+    "Job description",
+    "Company: Another\nRole: Database Engineer\nRequired: PostgreSQL",
+  );
+  await click("Extract requirements");
+  await click("Save and compare");
+  await click("Questions");
+  await fill("Screening question", "Describe your Postgres experience.");
+  await click("Find evidence");
+  await click("Use as draft");
+  assert.equal(
+    await page.getByLabel("Response", { exact: true }).inputValue(),
+    "Indexed slow queries",
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "Copy", exact: true }).count(),
+    0,
+  );
   await click("Lock workspace");
   await page.getByText("Welcome back").waitFor();
   console.log("Browser workflow passed");

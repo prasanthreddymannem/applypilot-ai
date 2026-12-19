@@ -1,11 +1,12 @@
 from datetime import date, datetime, UTC
 from uuid import UUID
-from typing import Literal
+from typing import Literal, Annotated
 import json
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, ConfigDict
 from matching import evaluate, parse
+from screening import Version, routes
 
 
 class Form(BaseModel):
@@ -48,6 +49,7 @@ class Event(Update):
 
 class Application(Job):
     events: list[Event] = Field(min_length=1)
+    questions: dict[UUID, Annotated[list[Version], Field(min_length=1)]] = Field(default_factory=dict)
 
 
 def applications(db):
@@ -62,6 +64,7 @@ def evidence(db):
 
 def install(app,engine,api):
     path = api+"/applications"
+    routes(app,engine,path,applications,evidence)
 
     @app.post(api+"/postings")
     def analyze(body:Posting):

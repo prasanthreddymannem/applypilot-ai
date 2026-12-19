@@ -1,0 +1,58 @@
+.questions .top {
+  display: flex;
+  align-items: end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.questions .top select {
+  flex: 1;
+  min-width: 180px;
+}
+.questions .top input {
+  max-width: 125px;
+}
+.answerGrid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.answerGrid .sheet {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.answerGrid aside.sheet {
+  background: white;
+  color: inherit;
+}
+.answerGrid aside.sheet button {
+  width: fit-content;
+  color: #195748;
+  padding: 9px 12px;
+  margin: 10px 0;
+}
+.answerGrid aside.sheet small {
+  color: #506670;
+}
+.answerGrid .actions,
+.answerGrid .proof {
+  margin: 0;
+}
+.answerGrid .proof {
+  padding: 12px 0;
+}
+.answerGrid textarea {
+  line-height: 1.6;
+}
+.answerGrid .check {
+  font-weight: 400;
+}
+.answerGrid h3 {
+  font-size: 17px;
+}
+@media (max-width: 1000px) {
+  .answerGrid {
+    grid-template-columns: 1fr;
+  }
+}

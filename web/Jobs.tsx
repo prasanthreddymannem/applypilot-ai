@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { Plus, ArrowLeft, Trash2, CalendarDays } from "lucide-react";
 import "./jobs.css";
+import { Questions } from "./Questions";
 type Requirement = {
   text: string;
   priority: string;
@@ -389,16 +390,21 @@ export function Jobs({
               </p>
               <h1>{job.role}</h1>
               <div className="actions">
-                {["Fit", "Track", "History", "Posting"].map((tab) => (
-                  <button
-                    key={tab}
-                    disabled={busy}
-                    className={page === tab ? "" : "secondary"}
-                    onClick={() => setPage(tab)}
-                  >
-                    {tab}
-                  </button>
-                ))}
+                {["Fit", "Questions", "Track", "History", "Posting"].map(
+                  (tab) => (
+                    <button
+                      key={tab}
+                      disabled={busy}
+                      className={page === tab ? "" : "secondary"}
+                      onClick={() => setPage(tab)}
+                    >
+                      {tab}
+                    </button>
+                  ),
+                )}
+              </div>
+              <div hidden={page !== "Questions"}>
+                <Questions key={id} api={api} id={id} />
               </div>
               {page === "Fit" && (
                 <>
@@ -587,9 +593,15 @@ export function Jobs({
                                 {r.title} · v{r.version}
                               </strong>
                               <p>{r.details}</p>
-                              <p>{[r.context,r.start,r.end,r.outcome].filter(Boolean).join(" · ")}</p>
+                              <p>
+                                {[r.context, r.start, r.end, r.outcome]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
                               <small>{r.source}</small>
-                              {r.excerpt&&<blockquote>{r.excerpt}</blockquote>}
+                              {r.excerpt && (
+                                <blockquote>{r.excerpt}</blockquote>
+                              )}
                             </div>
                           ))}
                         </>
