@@ -1,0 +1,672 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Send,
+  Layers,
+  BriefcaseBusiness,
+  Code2,
+  Trophy,
+  BookOpen,
+  Folder,
+  ShieldCheck,
+  LockKeyhole,
+  Plus,
+  Search,
+  X,
+  ChevronRight,
+  LogOut,
+  HardDrive,
+  FileText,
+  Pencil,
+  Trash2,
+  CheckCircle2,
+} from "lucide-react";
+import "./style.css";
+
+const kinds = ["Skill", "Experience", "Project", "Achievement", "Story"];
+const icons = [Code2, BriefcaseBusiness, Folder, Trophy, BookOpen];
+const labels = [
+  "Skills",
+  "Work experience",
+  "Projects",
+  "Achievements",
+  "Career stories",
+];
+const blank = {
+  kind: "Skill",
+  title: "",
+  context: "",
+  details: "",
+  source: "",
+  private: false,
+  start: "",
+  end: "",
+  outcome: "",
+};
+type Entry = typeof blank;
+type Row = Entry & { status: string; version: number; changed: string };
+type Session = { setup: boolean; logged: boolean; csrf: string };
+let csrf = "";
+async function api(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
+  const response = await fetch("/api/v1/" + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Pilot": csrf,
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+  const value = await response.json().catch(() => null);
+  if (!response.ok)
+    throw Error(
+      value?.detail || "Request failed. Check the local server and try again.",
+    );
+  return value;
+}
+function Brand() {
+  return (
+    <div className="brand">
+      <span>
+        <Send size={20} />
+      </span>
+      ApplyPilot <b>AI</b>
+    </div>
+  );
+}
+function Badge({ row }: { row: Row }) {
+  return (
+    <span className={"badge " + row.status}>
+      {row.status === "Verified" && <CheckCircle2 size={14} />}
+      {row.status}
+    </span>
+  );
+}
+function App() {
+  const [session, setSession] = useState<Session>();
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [kind, setKind] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [panel, setPanel] = useState("");
+  const [key, setKey] = useState("");
+  const [history, setHistory] = useState<Row[]>([]);
+  const [draft, setDraft] = useState<Entry>(blank);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const current = history[0];
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function reload() {
+    setRows(await api("evidence"));
+  }
+  async function initialize() {
+    const info = await api("state");
+    csrf = info.csrf;
+    setSession(info);
+    if (info.logged) await reload();
+  }
+  useEffect(() => {
+    void run(initialize);
+  }, []);
+  useEffect(() => {
+    if (panel) {
+      dialog.current?.showModal();
+      dialog.current?.scrollTo(0, 0);
+    }
+    else dialog.current?.close();
+  }, [panel]);
+  function close() {
+    setPanel("");
+    setError("");
+    setHistory([]);
+  }
+  const alert = error && <p role="alert">{error}</p>;
+  if (!session) return <main>{alert || "Opening workspace…"}</main>;
+  if (!session.logged)
+    return (
+      <div className="gate">
+        <form
+          className="card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = Object.fromEntries(new FormData(event.currentTarget));
+            void run(async () => {
+              await api(session.setup ? "setup" : "sessions", "POST", data);
+              await initialize();
+            });
+          }}
+        >
+          <Brand />
+          <h1>{session.setup ? "Create your private bank" : "Welcome back"}</h1>
+          <p>Your career evidence stays on this device.</p>
+          {session.setup && (
+            <label>
+              Setup code from your terminal
+              <input required name="code" autoComplete="off" />
+            </label>
+          )}
+          <label>
+            Workspace password
+            <input
+              type="password"
+              name="password"
+              required
+              minLength={12}
+              maxLength={256}
+              autoComplete={session.setup ? "new-password" : "current-password"}
+            />
+          </label>
+          {session.setup && (
+            <small>
+              Use at least 12 characters. Keep your password safe. There is no
+              email recovery.
+            </small>
+          )}
+          {alert}
+          <button disabled={busy}>
+            {session.setup ? "Create workspace" : "Unlock workspace"}
+            <ChevronRight size={17} />
+          </button>
+        </form>
+      </div>
+    );
+  const all = Object.entries(rows).sort((a, b) =>
+    b[1].changed.localeCompare(a[1].changed),
+  );
+  const visible = all.filter(
+    ([, r]) =>
+      (!kind || r.kind === kind) &&
+      (!filter || r.status === filter) &&
+      [r.title, r.details, r.context, r.source, r.outcome]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  function create() {
+    setKey(crypto.randomUUID());
+    setHistory([]);
+    setDraft({ ...blank, kind: kind || "Skill" });
+    setError("");
+    setPanel("Add evidence");
+  }
+  async function open(id: string) {
+    const data = await api("evidence/" + id);
+    setHistory(data);
+    setKey(id);
+    setPanel("Evidence details");
+  }
+  function edit() {
+    const values = Object.fromEntries(
+      Object.keys(blank).map((field) => [field, current[field as keyof Entry]]),
+    ) as Entry;
+    setDraft(values);
+    setError("");
+    setPanel("Edit evidence");
+  }
+  async function change(action: string) {
+    await api(
+      "evidence/" + key + (action ? "/" + action : ""),
+      action ? "POST" : "DELETE",
+      undefined,
+      { "If-Match": String(current.version) },
+    );
+    if (action) await open(key);
+    else close();
+    await reload();
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      if (current)
+        await api("evidence/" + key, "PATCH", draft, {
+          "If-Match": String(current.version),
+        });
+      else await api("evidence", "POST", draft, { "Idempotency-Key": key });
+      setKind("");
+      setQuery("");
+      setFilter("");
+      await open(key);
+      await reload();
+    });
+  }
+  function field(
+    name: Exclude<keyof Entry, "private">,
+    label: string,
+    required = false,
+    multi = false,
+    maxLength = 120,
+  ) {
+    const props = {
+      required,
+      maxLength,
+      value: draft[name],
+      onChange: (e: { target: { value: string } }) =>
+        setDraft({ ...draft, [name]: e.target.value }),
+    };
+    return (
+      <label>
+        {label}
+        {required ? " *" : ""}
+        {multi ? <textarea rows={4} {...props} /> : <input {...props} />}
+      </label>
+    );
+  }
+  const index = kinds.indexOf(draft.kind);
+  function backup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const credentials = { password: data.get("password") };
+    const file = data.get("file") as File | null;
+    void run(async () => {
+      if (file?.size) {
+        const archive = JSON.parse(await file.text());
+        const result = await api("restores", "POST", { credentials, archive });
+        await reload();
+        setNotice("Restored " + result.count + " records.");
+      } else {
+        const archive = await api("exports", "POST", credentials);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(
+          new Blob([JSON.stringify(archive)], { type: "application/json" }),
+        );
+        link.download =
+          "applypilot-" + new Date().toISOString().slice(0, 10) + ".json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      }
+      close();
+    });
+  }
+  return (
+    <div className="layout">
+      <aside>
+        <Brand />
+        <nav>
+          <small>Evidence library</small>
+          {["", ...kinds].map((item, i) => {
+            const Icon = i ? icons[i - 1] : Layers;
+            return (
+              <button
+                key={item}
+                className={kind === item ? "active" : ""}
+                onClick={() => {
+                  setKind(item);
+                  setQuery("");
+                  setFilter("");
+                }}
+              >
+                <Icon size={18} />
+                {i ? labels[i - 1] : "All evidence"}
+                <span>
+                  {all.filter(([, r]) => !item || item === r.kind).length}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+        <footer>
+          <button
+            onClick={() => {
+              setError("");
+              setRestoring(false);
+              setPanel("Backup and restore");
+            }}
+          >
+            <HardDrive size={18} />
+            Backup and restore
+          </button>
+          <button
+            onClick={() =>
+              void run(async () => {
+                await api("sessions/current", "DELETE");
+                location.reload();
+              })
+            }
+          >
+            <LogOut size={18} />
+            Lock workspace
+          </button>
+        </footer>
+      </aside>
+      <main>
+        <header>
+          <span>
+            Workspace / <strong>Evidence Bank</strong>
+          </span>
+          <span>
+            <LockKeyhole size={15} /> Local workspace
+          </span>
+        </header>
+        <section>
+          <div className="top">
+            <div>
+              <h1>
+                {kind ? labels[kinds.indexOf(kind)] : "Career Evidence Bank"}
+              </h1>
+              <p>
+                {
+                  all.filter(([, r]) => r.status === "Verified" && !r.private)
+                    .length
+                }{" "}
+                of {all.length} records verified and available for reuse
+              </p>
+            </div>
+            <button onClick={create}>
+              <Plus size={18} />
+              Add evidence
+            </button>
+          </div>
+          {!panel && alert}
+          {notice && <p role="status">{notice}</p>}
+          <div className="library">
+            <div className="tools">
+              <label className="search">
+                <Search size={18} />
+                <input
+                  aria-label="Search evidence"
+                  placeholder="Search evidence or sources"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              <select
+                aria-label="Verification status"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                {["Pending", "Verified", "Withdrawn"].map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+            {visible.length ? (
+              <>
+                {visible.map(([id, r]) => {
+                  const Icon = icons[kinds.indexOf(r.kind)];
+                  return (
+                    <button
+                      key={id}
+                      className="row"
+                      onClick={() => void run(() => open(id))}
+                    >
+                      <span className={"icon " + r.kind}>
+                        <Icon />
+                      </span>
+                      <div>
+                        <strong>
+                          {r.title}{" "}
+                          {r.private && (
+                            <LockKeyhole aria-label="Private" size={14} />
+                          )}
+                        </strong>
+                        <small>
+                          {r.kind} {r.context && " · " + r.context}
+                        </small>
+                      </div>
+                      <Badge row={r} />
+                      <small>
+                        v{r.version} ·{" "}
+                        {new Date(r.changed).toLocaleDateString()}
+                      </small>
+                      <ChevronRight size={17} />
+                    </button>
+                  );
+                })}
+              </>
+            ) : (
+              <div className="empty">
+                <div className="art">
+                  <BookOpen size={44} />
+                </div>
+                <h2>
+                  {all.length
+                    ? "No matching evidence"
+                    : "Start with one piece of work"}
+                </h2>
+                <p>
+                  {all.length
+                    ? "Try another category or search term."
+                    : "Capture a skill, a project or a result. Add its source, then verify it when you’re ready."}
+                </p>
+                <button
+                  className="secondary"
+                  onClick={
+                    all.length
+                      ? () => {
+                          setKind("");
+                          setFilter("");
+                          setQuery("");
+                        }
+                      : create
+                  }
+                >
+                  {all.length ? "Clear filters" : "Add your first record"}
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+      <dialog
+        ref={dialog}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!busy) close();
+        }}
+      >
+        <div className="top">
+          <h2>{panel}</h2>
+          <button
+            aria-label="Close"
+            disabled={busy}
+            className="plain"
+            onClick={close}
+          >
+            <X />
+          </button>
+        </div>
+        {panel === "Backup and restore" ? (
+          <form onSubmit={backup}>
+            <p>
+              Exports include private notes and all versions in unencrypted
+              JSON. Store the file securely. Restore only a trusted backup into
+              an empty bank.
+            </p>
+            <label>
+              Workspace password
+              <input type="password" required name="password" />
+            </label>
+            <label>
+              Backup to restore (optional)
+              <input
+                name="file"
+                type="file"
+                accept=".json"
+                disabled={all.length > 0}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file && !file.size) e.target.value = "";
+                  setRestoring(Boolean(file?.size));
+                }}
+              />
+            </label>
+            <button disabled={busy}>
+              {restoring ? "Restore backup" : "Export backup"}
+            </button>
+          </form>
+        ) : panel === "Evidence details" && current ? (
+          <article>
+            <h2>{current.title}</h2>
+            <Badge row={current} /> {current.private && "Private"}
+            <p>
+              {[current.kind, current.context, current.start, current.end]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <div className="actions">
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void run(() =>
+                    change(
+                      current.status === "Verified" ? "withdraw" : "confirm",
+                    ),
+                  )
+                }
+              >
+                <ShieldCheck size={17} />
+                {current.status === "Verified"
+                  ? "Withdraw verification"
+                  : "Verify evidence"}
+              </button>
+              <button disabled={busy} className="secondary" onClick={edit}>
+                <Pencil size={16} />
+                Edit
+              </button>
+              <button
+                disabled={busy}
+                className="plain danger"
+                aria-label="Delete evidence"
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Permanently delete this record and all its versions?",
+                    )
+                  )
+                    void run(() => change(""));
+                }}
+              >
+                <Trash2 size={18} />
+              </button>
+            </div>
+            <p>
+              Verification confirms you have checked this evidence. Private
+              records stay excluded from reuse.
+            </p>
+            <h3>Version history</h3>
+            {history.map((r, i) => (
+              <details open={i === 0} key={r.version}>
+                <summary>
+                  v{r.version} · {r.status} ·{" "}
+                  {new Date(r.changed).toLocaleString()}
+                </summary>
+                <h4>{r.title}</h4>
+                <p>
+                  {[
+                    r.kind,
+                    r.context,
+                    r.start,
+                    r.end,
+                    r.private ? "Private" : "Shareable",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+                <div>{r.details}</div>
+                {r.outcome && <p>Outcome · {r.outcome}</p>}
+                <p>
+                  <FileText size={15} /> Source · {r.source}
+                </p>
+              </details>
+            ))}
+          </article>
+        ) : (
+          panel.endsWith("evidence") && (
+            <form onSubmit={submit}>
+              <label>
+                Category
+                <select
+                  value={draft.kind}
+                  onChange={(e) => setDraft({ ...draft, kind: e.target.value })}
+                >
+                  {kinds.map((k, i) => (
+                    <option key={k} value={k}>
+                      {labels[i]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {field(
+                "title",
+                [
+                  "Skill name",
+                  "Job title",
+                  "Project name",
+                  "Achievement",
+                  "Story title",
+                ][index],
+                true,
+              )}
+              {field(
+                "context",
+                index === 1 ? "Employer" : "Company or context",
+                index === 1,
+                false,
+                160,
+              )}
+              <div className="dates">
+                {field("start", "Start (YYYY or YYYY-MM)")}
+                {field("end", "End (date or Present)")}
+              </div>
+              {field(
+                "details",
+                [
+                  "How you used it",
+                  "Your responsibilities",
+                  "Your contribution",
+                  "What you accomplished",
+                  "Situation and your actions",
+                ][index],
+                true,
+                true,
+                5000,
+              )}
+              {field("outcome", "Outcome or impact", false, false, 1000)}
+              {field(
+                "source",
+                "Source or personal recollection",
+                true,
+                false,
+                500,
+              )}
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={draft.private}
+                  onChange={(e) =>
+                    setDraft({ ...draft, private: e.target.checked })
+                  }
+                />
+                Private · exclude from reuse
+              </label>
+              <small>Saving creates a pending version for your review.</small>
+              <button disabled={busy}>Save evidence</button>
+            </form>
+          )
+        )}
+        {alert}
+      </dialog>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
