@@ -16,5 +16,6 @@ Read [the requirements](docs/01-understand.md), [approved design](docs/02-design
 - From the repository root run `.venv\Scripts\python benchmarks/m0/check.py` and `.venv\Scripts\python benchmarks/m0/inference.py` after following the M0 setup. Review generated answers manually.
 - Run `npm.cmd run build`, `.venv\Scripts\python -m pytest -q` and `node tests/browser.mjs` with Chrome installed and port 18766 free. Enable TEST_IMPORT=1 with the M2 Docker image. Run locally with `.venv\Scripts\python run.py`.
 - Test the affected workflow through its normal entry point, including failure, retry and stale-data paths. Use controlled forms for writes. Never submit a real application during testing.
+- For extension changes read [the compatibility matrix](docs/08-extension.md) and run `node tests/extension.mjs` with Chromium and port 18767 free. Keep the public detector probe outside CI.
 - Keep stored data portable. Provide migration and recovery checks for schema changes. Verify privacy boundaries and deletion across derived data.
 - Report checks actually run, limitations and unverified cases. Only claim support for tested formats, browsers and portal controls.

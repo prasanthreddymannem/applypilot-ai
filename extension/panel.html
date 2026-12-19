@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ApplyPilot AI</title>
+    <link href="panel.css" rel="stylesheet" />
+  </head>
+  <body>
+    <header><b>↗</b> ApplyPilot <em>AI</em></header>
+    <main>
+      <section id="setup">
+        <h1>Connect your workspace</h1>
+        <p>
+          Open Browser extension in ApplyPilot, choose a saved job and create a
+          code.
+        </p>
+        <label
+          >Pairing code<input id="code" autocomplete="off" maxlength="32"
+        /></label>
+        <button id="pair">Request pairing</button>
+        <p id="pending" hidden>
+          Approve this ID in the workspace, then connect.
+        </p>
+        <code id="identifier"></code>
+        <button id="connect" hidden>Finish connecting</button>
+      </section>
+      <section id="connected" hidden>
+        <div class="top">
+          <strong id="job"></strong
+          ><button class="link" id="disconnect">Disconnect</button>
+        </div>
+        <button id="scan">Scan current form</button>
+        <div id="preview" hidden>
+          <h1>Review fields</h1>
+          <p id="site"></p>
+          <p>
+            Check the destination and select fields to share. The site can read
+            values immediately.
+          </p>
+          <div id="fields"></div>
+          <div class="actions">
+            <button id="fill" disabled>Fill selected</button>
+          </div>
+        </div>
+        <button id="undo" class="secondary">Undo unchanged fills</button>
+      </section>
+      <section id="editor" hidden>
+        <button id="back" class="link">← Review fields</button>
+        <h1 id="question"></h1>
+        <div id="support"></div>
+        <label>Your response<textarea id="response" rows="7"></textarea></label>
+        <p id="length"></p>
+        <label class="choice"
+          ><input type="checkbox" id="confirm" />I checked the facts, employer
+          and personal attribution.</label
+        >
+        <button id="approve" disabled>Approve for this job and rescan</button>
+      </section>
+      <p role="status" id="message"></p>
+    </main>
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>

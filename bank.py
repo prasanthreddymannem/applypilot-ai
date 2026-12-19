@@ -1,4 +1,6 @@
 import hashlib
+import re
+from pairing import install_pairing
 from applications import Application, applications, install
 import hmac
 import json
@@ -156,12 +158,16 @@ def create_app(folder: Path):
     @app.middleware("http")
     async def protect(request: Request, call_next):
         write = request.method != "GET"
+        path = request.url.path
+        extension = path.startswith(API+"/extension/")
+        origin = request.headers.get("origin","")
+        if extension and (request.method != "POST" or not re.fullmatch(r"chrome-extension://[a-p]{32}",origin)):
+            return JSONResponse({"detail":"Invalid extension origin"},403)
         if request.headers.get("host") != ORIGIN.split("//")[1] or (
-            write and request.headers.get("origin") != ORIGIN
+            write and not extension and origin != ORIGIN
         ):
             return JSONResponse({"detail": "Invalid origin"}, 403)
-        path = request.url.path
-        if path.startswith(API):
+        if path.startswith(API) and not extension:
             token = request.cookies.get("pilot", "")
             request.state.token = digest(token)
             with engine.connect() as db:
@@ -218,6 +224,7 @@ def create_app(folder: Path):
 
     @app.delete(API+"/sessions/current")
     def logout(request: Request, response: Response):
+        end_pairings(request.state.token)
         with engine.begin() as db:
             db.exec_driver_sql("DELETE FROM sessions WHERE token=?", (request.state.token,))
         response.delete_cookie("pilot")
@@ -384,5 +391,6 @@ def create_app(folder: Path):
         return {"count": len(archive.records)}
 
     install(app,engine,API)
+    end_pairings=install_pairing(app,engine,API)
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "dist", html=True, check_dir=False))
     return app

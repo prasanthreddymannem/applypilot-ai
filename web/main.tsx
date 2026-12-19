@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import "./style.css";
 import { Jobs } from "./Jobs";
+import { Pairings } from "./Pairings";
+import { Puzzle } from "lucide-react";
 import { ImportResume } from "./Import";
 import { GraduationCap, Contact, Upload } from "lucide-react";
 
@@ -358,6 +360,10 @@ function App() {
           })}
         </nav>
         <footer>
+          <button onClick={() => setPanel("Browser extension")}>
+            <Puzzle size={18} />
+            Browser extension
+          </button>
           <button
             onClick={() => {
               setError("");
@@ -533,7 +539,9 @@ function App() {
             <X />
           </button>
         </div>
-        {panel === "Import resume" ? (
+        {panel === "Browser extension" ? (
+          <Pairings api={api} />
+        ) : panel === "Import resume" ? (
           <ImportResume
             existing={Object.values(rows)}
             kinds={kinds}
@@ -694,12 +702,54 @@ function App() {
                 ][index],
                 true,
               )}
-              {field(
-                "context",
-                index === 1 ? "Employer" : "Company or context",
-                index === 1,
-                false,
-                160,
+              {draft.kind === "Contact" ? (
+                <>
+                  <label>
+                    Contact type
+                    <input
+                      value={draft.context}
+                      list="contact-types"
+                      maxLength={160}
+                      onChange={(e) =>
+                        setDraft({ ...draft, context: e.target.value })
+                      }
+                    />
+                  </label>
+                  <datalist id="contact-types">
+                    {[
+                      "First name",
+                      "Last name",
+                      "Full name",
+                      "Email",
+                      "Phone",
+                      "Country",
+                      "City",
+                      "Current location",
+                      "State",
+                      "Postal code",
+                      "LinkedIn",
+                      "GitHub",
+                      "Portfolio",
+                      "Website",
+                      "Work mode",
+                    ].map((type) => (
+                      <option key={type} value={type} />
+                    ))}
+                  </datalist>
+                  <small>
+                    The extension uses the contact value above. Verify each name
+                    part separately for split name fields. Private records are
+                    excluded.
+                  </small>
+                </>
+              ) : (
+                field(
+                  "context",
+                  index === 1 ? "Employer" : "Company or context",
+                  index === 1,
+                  false,
+                  160,
+                )
               )}
               <div className="dates">
                 {field("start", "Start (YYYY or YYYY-MM)")}

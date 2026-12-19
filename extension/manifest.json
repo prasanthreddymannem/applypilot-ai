@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "ApplyPilot AI",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "description": "Review verified career evidence and fill selected application fields from your local ApplyPilot workspace.",
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": { "default_title": "Review with ApplyPilot" },
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" }
+}
