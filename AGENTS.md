@@ -1,6 +1,6 @@
 # ApplyPilot AI contributor guidance
 
-Read [the product requirements](docs/01-understand.md) before making changes. The project is in requirements review. Wait for explicit implementation approval before scaffolding, installing dependencies or writing application code.
+Read [the requirements](docs/01-understand.md), [approved design](docs/02-design.md) and [ARM findings](docs/03-m0.md). Current scope is M0 feasibility only. Wait for approval before implementing core features.
 
 ## Product invariants
 
@@ -13,7 +13,7 @@ Read [the product requirements](docs/01-understand.md) before making changes. Th
 ## Working agreements
 
 - Map each change to a user story and its acceptance criteria. Document scope changes and assumptions in the requirements. Keep optional experiments separate from supported behavior.
-- Inspect the repository before choosing commands. No build or test commands exist yet. Record verified setup and test commands here when tooling is introduced.
+- From the repository root run `.venv\Scripts\python benchmarks/m0/check.py` and `.venv\Scripts\python benchmarks/m0/inference.py` after following the M0 setup. Review generated answers manually.
 - Test the affected workflow through its normal entry point, including failure, retry and stale-data paths. Use controlled forms for writes. Never submit a real application during testing.
 - Keep stored data portable. Provide migration and recovery checks for schema changes. Verify privacy boundaries and deletion across derived data.
 - Report checks actually run, limitations and unverified cases. Only claim support for tested formats, browsers and portal controls.
