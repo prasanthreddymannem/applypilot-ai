@@ -73,6 +73,15 @@ try {
     .waitFor();
   await click("Menu");
   await wide("welcome");
+  await click("Import resume");
+  await fill("Paste your resume","applicant@example.org\nSummary\nAn unmapped sentence\nSkills\nJava");
+  await click("Review text");
+  await page.getByText(/No experience found/).waitFor({timeout:45000});
+  await page.getByText(/No education found/).waitFor();
+  await page.locator(".unassigned").getByText(/An unmapped sentence/).waitFor();
+  await page.getByRole("radio",{name:"No",exact:true}).waitFor();
+  assert.ok(await page.getByRole("radio",{name:"No",exact:true}).isChecked());
+  await click("Close");
   await click("Profile setup");
   await page.getByLabel("Interview topic").selectOption("notice period");
   await fill("Your answer", "30 days");
@@ -101,14 +110,16 @@ try {
         mimeType: "application/octet-stream",
         buffer: Buffer.from("broken"),
       });
-      await page.getByText(/Unreadable file/).waitFor({ timeout: 25000 });
+      await page.getByText(/Unreadable file/).waitFor({ timeout: 55000 });
       await upload.setInputFiles({
         name: "example." + kind,
         mimeType: "application/octet-stream",
         buffer,
       });
-      await page.getByText(/Full extracted text/).waitFor({ timeout: 25000 });
-      await page.getByRole("button", { name: /Skill.*Python/ }).click();
+      await page.getByText(/Full extracted text/).waitFor({ timeout: 55000 });
+      await page.getByText("Experience · 1",{exact:true}).waitFor();
+      await page.getByText("Education · 1",{exact:true}).waitFor();
+      await page.locator(".suggestions").getByRole("button", { name: /Skill.*Python/ }).click();
       if (kind === "pdf") {
         await fill("Details", "Python on a personal project");
         await click("Approve item");

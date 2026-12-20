@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Upload, FileText } from "lucide-react";
 import { extract, type Candidate, type Line } from "./extract";
 import "./import.css";
+import { ContactUse, type Policy } from "./ContactUse";
 
 type Item = Candidate & { selected: boolean };
 function problem(item: Item) {
@@ -44,30 +45,35 @@ function signature(r: Existing) {
     .replace(/\s+/g, " ");
 }
 export function ImportResume({
+  policy,
   existing,
   kinds,
   csrf,
   commit,
   lock,
 }: {
+  policy: Policy;
   existing: Existing[];
   kinds: string[];
   csrf: string;
-  commit: (id: string, rows: Candidate[]) => Promise<void>;
+  commit: (
+    id: string,
+    rows: Candidate[],
+    contact_use?: { enabled: boolean; versions: Record<string, number> },
+  ) => Promise<void>;
   lock: (value: boolean) => void;
 }) {
   const [text, setText] = useState("");
   const [parser, setParser] = useState("checking");
-  async function checkFiles(prepare = false) {
-    const response = await fetch(
-      "/api/v1/imports/" + (prepare ? "prepare" : "status"),
-      { method: prepare ? "POST" : "GET", headers: { "X-Pilot": csrf } },
-    );
+  async function checkFiles() {
+    const response = await fetch("/api/v1/imports/status", {
+      method: "GET",
+      headers: { "X-Pilot": csrf },
+    });
     const result = await response.json();
     if (!response.ok)
       throw Error(result.detail || "Check that ApplyPilot is running.");
     setParser(result.status);
-    if (prepare) setError("");
   }
   useEffect(() => {
     void checkFiles().catch(() => setParser("unavailable"));
@@ -98,10 +104,47 @@ export function ImportResume({
       setWorking(false);
     }
   }
-  function review(data: Line[], name: string) {
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const fresh = items.filter((_, i) => !matches[i]);
+  const covered = new Set(items.flatMap((r) => r.excerpt.split("\n")));
+  const extra = lines
+    .map((line, i) => ({ line, i }))
+    .filter(({ line }) => !covered.has(line.text));
+  function approve(rows: Item[]) {
+    const use = choice ?? policy.enabled;
+    return commit(
+      id,
+      rows.map(({ selected, ...r }) =>
+        r.kind === "Contact" ? { ...r, private: !use } : r,
+      ),
+      choice === null ? undefined : { enabled: use, versions: policy.versions },
+    );
+  }
+  async function review(data: Line[], name: string) {
     setUndoGroup(undefined);
     if (!data.length) throw Error("Paste readable resume text.");
     if (data.length > 3000) throw Error("Use fewer than 3,000 lines.");
+    const alerts = [...(data[0].warnings || [])];
+    try {
+      const response = await fetch("/api/v1/imports/analyze", {
+        method: "POST",
+        headers: { "X-Pilot": csrf, "Content-Type": "application/json" },
+        body: JSON.stringify({ lines: data.map((l) => l.text) }),
+      });
+      if (!response.ok) throw Error();
+      const hints = await response.json();
+      alerts.push(...hints.warnings);
+      data = data.map((line, i) => ({
+        ...line,
+        heading: hints.headings[i],
+        entities: hints.entities[i],
+      }));
+    } catch {
+      alerts.push("Local language analysis unavailable. Review all sections.");
+    }
+    setWarnings(alerts);
+    setChoice(null);
     setFile(name);
     setLines(data);
     setActive(0);
@@ -127,7 +170,7 @@ export function ImportResume({
     });
     const data = await response.json();
     if (!response.ok) throw Error(data.detail || "Unable to read file.");
-    review(data, file.name);
+    await review(data, file.name);
   }
   function update(change: Partial<Item>) {
     setItems(
@@ -181,7 +224,7 @@ export function ImportResume({
     <div className="importer">
       {!file ? (
         <>
-          <p>Only reviewed entries you approve join your evidence bank.</p>
+          <p>Review your details before saving them to your profile.</p>
           <label className="retain">
             <input
               type="checkbox"
@@ -196,18 +239,14 @@ export function ImportResume({
             <div className="quote">
               <strong>Paste text below to start immediately</strong>
               <p>
-                {parser === "install"
-                  ? "File import needs a one-time download of the isolated document reader."
-                  : "For PDF or Word files, install or start Docker Desktop, then check again."}
+                Restart with the ApplyPilot launcher to install the local file
+                reader.
               </p>
               <button
-                type="button"
                 disabled={working}
-                onClick={() =>
-                  void attempt(() => checkFiles(parser === "install"))
-                }
+                onClick={() => void attempt(checkFiles)}
               >
-                {parser === "install" ? "Set up file import" : "Check again"}
+                Check again
               </button>
             </div>
           )}
@@ -278,19 +317,66 @@ export function ImportResume({
               Start over
             </button>
           </div>
-          <p>
-            Check reading order and missing fields. Columns, images and unusual
-            layouts may lose text. Review together or approve individually, then
-            import your selection. Contacts start private. Clear Private only
-            for values you want available to autofill.
-          </p>
-          {items.some((_, i) => !matches[i]) && (
-            <details className="batch">
-              <summary>Review all new details together</summary>
-              <p>
-                Check these against your resume. Choose any entry to correct it
-                below. Existing records are skipped.
+          <strong>Review your profile</strong>
+          <div className="totals">
+            {[
+              "Experience",
+              "Education",
+              "Skill",
+              "Project",
+              "Contact",
+              "Achievement",
+            ].map((k) => (
+              <span key={k}>
+                {k} · {items.filter((r) => r.kind === k).length}
+              </span>
+            ))}
+          </div>
+          <small>
+            Check the original for missing text, images, columns and dates.
+            Scanned images aren't read. Existing matches are skipped.
+          </small>
+          {warnings.map((w) => (
+            <p key={w} role="alert">
+              {w}
+            </p>
+          ))}
+          {["Experience", "Education"]
+            .filter((k) => !items.some((r) => r.kind === k))
+            .map((k) => (
+              <p role="alert" key={k}>
+                No {k.toLowerCase()} found. Check the text below or start over
+                and paste the missing section with its heading.
               </p>
+            ))}
+          {extra.length > 0 && (
+            <details open className="unassigned">
+              <summary>
+                {extra.length} lines outside suggestions, including headings ·
+                not saved as profile details
+              </summary>
+              <div className="original">
+                {extra.map(({ line, i }) => (
+                  <button
+                    key={i}
+                    disabled={working}
+                    onClick={() => {
+                      manual(line, i);
+                      document.querySelector(".review")?.scrollIntoView();
+                    }}
+                  >
+                    + {line.text}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+          {items.some((r) => r.kind === "Contact") && (
+            <ContactUse policy={policy} value={choice} change={setChoice} />
+          )}
+          {fresh.length > 0 && (
+            <section className="batch">
+              <strong>All new details</strong>
               {items.map((item, i) =>
                 matches[i] ? null : (
                   <article key={i}>
@@ -299,7 +385,7 @@ export function ImportResume({
                       disabled={working}
                       onClick={(e) => {
                         setActive(i);
-                        e.currentTarget.closest("details")!.open = false;
+                        document.querySelector(".review")?.scrollIntoView();
                       }}
                     >
                       {item.kind} · {item.title} · Edit
@@ -311,51 +397,28 @@ export function ImportResume({
                     </div>
                     {item.details !== item.title && <p>{item.details}</p>}
                     <small>{item.source}</small>
-                    {item.kind === "Contact" ? (
-                      <label>
-                        <input
-                          type="checkbox"
-                          disabled={working}
-                          checked={!item.private}
-                          onChange={() =>
-                            setItems(
-                              items.map((r, j) =>
-                                i === j
-                                  ? {
-                                      ...r,
-                                      private: !r.private,
-                                      selected: false,
-                                    }
-                                  : r,
-                              ),
-                            )
-                          }
-                        />
-                        Allow autofill for {item.context}
-                      </label>
-                    ) : (
-                      <small>
-                        {item.private ? " · Private" : " · Shared evidence"}
-                      </small>
+                    {item.kind !== "Contact" && item.private && (
+                      <small>Private</small>
                     )}
                     {problem(item) && <p role="alert">{problem(item)}</p>}
                   </article>
                 ),
               )}
+              {fresh.some(problem) && (
+                <p role="alert">
+                  Edit the highlighted details before approving everything.
+                </p>
+              )}
               <button
-                disabled={
-                  working || items.some((r, i) => !matches[i] && !!problem(r))
-                }
-                onClick={(e) => {
-                  setItems(
-                    items.map((r, i) => ({ ...r, selected: !matches[i] })),
-                  );
-                  e.currentTarget.closest("details")!.open = false;
-                }}
+                disabled={working || fresh.some(problem) || fresh.length > 250}
+                onClick={() => void attempt(() => approve(fresh))}
               >
-                Approve all reviewed entries
+                Approve and save all ({fresh.length})
               </button>
-            </details>
+              {fresh.length > 250 && (
+                <p>Choose up to 250 items at a time below.</p>
+              )}
+            </section>
           )}
           <details>
             <summary>Full extracted text · add a missed item</summary>
@@ -514,16 +577,18 @@ export function ImportResume({
                   {input("start", "Start (YYYY-MM)", 7)}
                   {input("end", "End or Present", 7)}
                 </div>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={current.private}
-                    onChange={(e) =>
-                      update({ private: e.target.checked, selected: false })
-                    }
-                  />
-                  Private · exclude from reuse
-                </label>
+                {current.kind !== "Contact" && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={current.private}
+                      onChange={(e) =>
+                        update({ private: e.target.checked, selected: false })
+                      }
+                    />
+                    Private · exclude from reuse
+                  </label>
+                )}
                 <button
                   disabled={working || matches[active]}
                   className="secondary"
@@ -545,14 +610,7 @@ export function ImportResume({
             <small>Only approved items will be saved as verified.</small>
             <button
               disabled={working || !chosen.length}
-              onClick={() =>
-                void attempt(() =>
-                  commit(
-                    id,
-                    chosen.map(({ selected, ...item }) => item),
-                  ),
-                )
-              }
+              onClick={() => void attempt(() => approve(chosen))}
             >
               Import approved ({chosen.length})
             </button>

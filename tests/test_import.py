@@ -49,3 +49,32 @@ def test_atomic_review_and_retry(tmp_path):
     assert row["excerpt"] == item["excerpt"] and row["status"] == "Verified"
     assert client.post("imports/pdf/extract", content=b"x"*(10485760+1)).status_code == 413
     assert client.post("imports/doc/extract", content=b"bad").status_code == 422
+
+
+def test_contact_consent_is_atomic_and_versioned(tmp_path):
+    client = client_for(tmp_path)
+    person = dict(ENTRY, kind="Contact", title="Sample", context="Name",
+                  private=True, excerpt="Sample")
+    batch = dict(request_id=str(uuid4()), selected=[person])
+    client.post("imports/commit", json=batch).raise_for_status()
+    key, = client.get("evidence").json()
+    policy = dict(enabled=True, versions={key: 2})
+    batch = dict(request_id=str(uuid4()), selected=[dict(person, context="City", title="Delhi")],
+                 contact_use=policy)
+    for _ in range(2):
+        assert client.post("imports/commit", json=batch).json() == {"added": 1}
+    records = client.get("evidence").json()
+    assert len(records) == 2 and all(not r["private"] for r in records.values())
+    assert client.put("contact-use", json=policy).status_code == 409
+    policy = dict(enabled=False, versions={k:r["version"] for k,r in records.items()})
+    client.put("contact-use", json=policy).raise_for_status()
+    assert all(r["private"] for r in client.get("evidence").json().values())
+    assert len(client.get("evidence/"+key).json()) == 6
+
+
+def test_real_folder_is_denied_in_tests():
+    import bank
+    import pytest
+    from pathlib import Path
+    with pytest.raises(RuntimeError, match="temporary"):
+        bank.create_app(Path(bank.__file__).parent/"data")

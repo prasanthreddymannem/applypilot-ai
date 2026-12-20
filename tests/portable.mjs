@@ -21,13 +21,14 @@ const server = spawn(
     "-u",
     "-c",
     `
-import webbrowser, bank, sys, threading
+import webbrowser, bank, sys, threading, tempfile
 bank.ORIGIN="http://127.0.0.1:18768"
 from run import DesktopServer, uvicorn
 from pathlib import Path
 webbrowser.open=lambda url: print("LAUNCH",url,flush=True)
 sys.argv.append("--open")
-app=bank.create_app(Path("data"))
+isolated=tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+app=bank.create_app(Path(isolated.name))
 server=DesktopServer(uvicorn.Config(app,host="127.0.0.1",port=18768,access_log=False))
 def shutdown():
     sys.stdin.read()

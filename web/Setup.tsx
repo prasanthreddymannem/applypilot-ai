@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import "./setup.css";
+import { ContactUse, type Policy } from "./ContactUse";
 
 const prompts: Record<string, string> = {
   "full name": "What name should appear on applications?",
@@ -37,6 +38,7 @@ type Gemini = {
 };
 type Row = { status: string; context: string; title: string; kind: string };
 type Props = {
+  policy: Policy;
   api: (
     path: string,
     method?: string,
@@ -49,7 +51,7 @@ type Props = {
   openImport: () => void;
 };
 
-export function Setup({ api, rows, reload, lock, openImport }: Props) {
+export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
   const [files, setFiles] = useState<Resume[]>([]);
   const [settings, setSettings] = useState<Gemini>();
   const [key, setKey] = useState("");
@@ -60,7 +62,7 @@ export function Setup({ api, rows, reload, lock, openImport }: Props) {
   const [topic, setTopic] = useState("");
   const [answer, setAnswer] = useState("");
   const [review, setReview] = useState(false);
-  const [share, setShare] = useState(false);
+  const [choice, setChoice] = useState<boolean | null>(null);
   const [remove, setRemove] = useState("");
   const [tab, setTab] = useState("Interview");
   const aliases: Record<string, string> = {
@@ -86,12 +88,12 @@ export function Setup({ api, rows, reload, lock, openImport }: Props) {
   );
   const [field, setField] = useState(fields[0] || "");
   const privateOnly = !!topics[field] || field === "diversity preference";
+  const share = !privateOnly && (choice ?? policy.enabled);
   function choose(f: string) {
     setField(f);
     setTopic("");
     setAnswer("");
     setReview(false);
-    setShare(false);
   }
   function advance() {
     choose(fields[fields.indexOf(field) + 1] || "");
@@ -161,6 +163,29 @@ export function Setup({ api, rows, reload, lock, openImport }: Props) {
         {notice && <p role="status">{notice}</p>}
         {tab === "Interview" && (
           <>
+            {!review && (
+              <ContactUse
+                policy={policy}
+                value={choice}
+                change={(v) =>
+                  void run(async () => {
+                    if (policy.labels.length) {
+                      await api("contact-use", "PUT", {
+                        enabled: v,
+                        versions: policy.versions,
+                      });
+                      await reload();
+                    }
+                    setChoice(v);
+                    setNotice(
+                      v
+                        ? "Contact sharing enabled for applications."
+                        : "Contact sharing disabled.",
+                    );
+                  })
+                }
+              />
+            )}
             <label>
               Interview topic
               <select
@@ -223,20 +248,11 @@ export function Setup({ api, rows, reload, lock, openImport }: Props) {
                         onChange={(e) => setAnswer(e.target.value)}
                       />
                     </label>
-                    {privateOnly ? (
+                    {privateOnly && (
                       <small>
-                        Private career note. Choose this topic again for another
-                        entry. It won’t be filled automatically.
+                        Private career note. Select this topic again to add
+                        another.
                       </small>
-                    ) : (
-                      <label className="retain">
-                        <input
-                          type="checkbox"
-                          checked={share}
-                          onChange={(e) => setShare(e.target.checked)}
-                        />
-                        Allow reuse on supported applications
-                      </label>
                     )}
                     <div className="actions">
                       <button

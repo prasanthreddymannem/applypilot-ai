@@ -1,4 +1,4 @@
-export type Line = { text: string; where: string };
+export type Line = { text: string; where: string; warnings?:string[]; heading?:string; entities?:Record<string,string> };
 export type Candidate = {
   kind: string;
   title: string;
@@ -25,9 +25,21 @@ const sections: Record<string, string> = {
   toolbox: "Skill",
   platforms: "Skill",
   education: "Education",
+  "academic credentials": "Education",
+  "academic qualifications": "Education",
+  academics: "Education",
+  "educational details": "Education",
+  "education details": "Education",
+  "educational qualifications": "Education",
   "academic background": "Education",
   qualifications: "Education",
   "work experience": "Experience",
+  "professional journey": "Experience",
+  "work history": "Experience",
+  "career history": "Experience",
+  "work experiences": "Experience",
+  "employment details": "Experience",
+  "professional experiences": "Experience",
   employment: "Experience",
   "professional experience": "Experience",
   experience: "Experience",
@@ -81,15 +93,32 @@ export function extract(lines: Line[], file: string) {
   }
   for (const [index, line] of lines.entries()) {
     let text = line.text.trim();
-    const heading = text.split(":")[0].toLowerCase().trim();
-    if (Object.hasOwn(sections, heading)) {
-      section = sections[heading];
+    if (line.where.startsWith("Other text")) continue;
+    const heading = text.split(":")[0].normalize("NFKC").toLowerCase().replace(/^[\s•#\d.)-]+|[\s|–—-]+$/g,"").replace(/\s+/g," ").trim();
+    const compact = heading.replace(/\s/g,"");
+    const knownHeading = Object.keys(sections).find(h=>h.replace(/\s/g,"")===compact);
+    const hints=line.entities||{};
+    // A school or employer name can resemble a heading. Never let an
+    // inferred heading reset its own section or consume a proper name.
+    const semantic = line.heading!==section && !rolePattern.test(text) && !degree.test(text) &&
+      !Object.keys(hints).length && !/[|,\d]/.test(text) &&
+      !/\b(university|college|institute|ltd|inc|limited|school)$/i.test(text) ? line.heading : undefined;
+    if (knownHeading || semantic) {
+      section = knownHeading ? sections[knownHeading] : semantic!;
       last = undefined;
       precedingDate = undefined;
       text = text
         .slice(text.indexOf(":") < 0 ? text.length : text.indexOf(":") + 1)
         .trim();
       if (!text) continue;
+    }
+    const nearby = lines.slice(index,index+3).map(l=>l.text).join(" ");
+    if (!/^[-•*▪]/.test(text) && !action.test(text)) {
+      if ((degree.test(text) || hints.degree) && (range.test(nearby) || /university|college|institute/i.test(nearby)) && section!=="Education") {
+        section="Education"; last=undefined; precedingDate=undefined;
+      } else if ((rolePattern.test(text) || hints["job title"]) && range.test(nearby) && !degree.test(text) && section!=="Experience") {
+        section="Experience"; last=undefined; precedingDate=undefined;
+      }
     }
     const bullet = /^[-•*▪]\s*/.test(text);
     text = text.replace(/^[-•*▪]\s*/, "").trim();
@@ -256,6 +285,11 @@ export function extract(lines: Line[], file: string) {
       }
       if (section === "Education" && parts.length === 2 &&
           !degree.test(parts[0]) && degree.test(parts[1])) parts.reverse();
+      if (parts.length===1 && (section==="Experience"||section==="Education")){
+        const a = hints[section==="Experience"?"job title":"degree"];
+        const b = hints[section==="Experience"?"company":"university"];
+        if(a && b && text.includes(a) && text.includes(b)) parts.splice(0,1,a,b);
+      }
       const title = parts.shift()?.trim() || text;
       add(
         section,

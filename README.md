@@ -46,7 +46,7 @@ In our [scripted comparison](docs/10-testing.md), reuse removed **90 characters 
 
 [Release notes](https://github.com/prasanthreddymannem/applypilot-ai/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/prasanthreddymannem/applypilot-ai/releases/download/v0.1.0/SHA256SUMS.txt) · [Verification and platform details](docs/12-release.md)
 
-**First launch requires internet access.** Extract the entire ZIP into a new private, writable folder. On Windows, check **Settings → System → About → System type**. Choose x64 for Intel or AMD, ARM64 for an ARM-based PC. Double-click **Start ApplyPilot.cmd** and leave the window open. The Windows launchers fetch a checksum-verified copy of uv, set up Python 3.12 and install dependencies. No administrator installation of Python is required. Start with pasted resume text to skip Docker.
+**First launch requires internet access.** Extract the entire ZIP into a new private, writable folder. On Windows, check **Settings → System → About → System type**. Choose x64 for Intel or AMD, ARM64 for an ARM-based PC. Double-click **Start ApplyPilot.cmd** and leave the window open. The Windows launchers fetch a checksum-verified copy of uv, set up Python 3.12 and install dependencies. No administrator installation of Python is required. The earlier preview uses Docker for files. Current source runs the reader locally.
 
 | Package | How to use it |
 |---|---|
@@ -73,7 +73,7 @@ Use `python3` if that is your Python 3.12 command. The launcher builds the inter
 
 ### 1. Review your resume
 
-Choose **Import resume** and paste text. For a text-based PDF or DOCX, start Docker Desktop with a **local Linux engine** and choose **Set up file import**. The first image build needs internet access. A remote Docker context would send the document to that engine.
+From current source choose **Import resume** and select a trusted text PDF or DOCX, or paste the text. Check the section counts and unassigned lines, choose whether to use contact details on applications, then click **Approve and save all**. No Docker setup is needed. The standard launcher attempts to install Docling Parse and downloads about 192 MB for GLiNER on first use. See the [import guide](docs/05-m2.md) for limitations and privacy.
 
 Review contact details, skills, education, employment, projects and achievements beside their source text. Correct mistakes, add missed facts and approve only the items you want to keep. **Verified** means you personally checked the information.
 
@@ -149,7 +149,7 @@ flowchart LR
     UI["Browser workspace<br/>React + TypeScript"] --> API["FastAPI on loopback<br/>127.0.0.1:8765"]
     API <--> DB[("SQLite<br/>Evidence, revisions, jobs")]
     API --> Search["Keyword rules + optional<br/>MiniLM via ONNX Runtime"]
-    API --> Parser["Optional local Docker worker<br/>pypdf + python-docx"]
+    API --> Parser["Local reader<br/>Docling Parse, pypdf, python-docx"]
     Parser -->|Text and source locations| API
     Ext["Chrome MV3 side panel"] <-->|Paired job| API
     Ext -->|Selected fields only| Form["Active application form"]
@@ -193,7 +193,7 @@ flowchart TD
 |---|---|
 | Browser didn't open or port is busy | Check the launcher window and try [the local address](http://127.0.0.1:8765). Avoid starting two copies on the same port. |
 | Workspace looks empty | Check which folder you launched. Each copy has its own data directory. |
-| File import unavailable | Start the local Docker engine and run **Set up file import** for the current m2.1 image. Alternatively paste text. [Import guide](docs/05-m2.md) |
+| File import unavailable | Restart through the standard launcher to install the local reader. Alternatively paste text. [Import guide](docs/05-m2.md) |
 | Only keyword search appears | For source or Starter installs, retry `python start.py` with internet access. Optional packages may be unavailable on your platform. |
 | Extension shows no suggestions | Verify sharing and approval status, reopen the toolbar icon on the form tab and rescan. Disconnect and pair again after a server restart or job change. |
 | UI changes missing after editing source | Run `npm run build` from the repository root and refresh. Reload the unpacked extension separately after extension changes. |

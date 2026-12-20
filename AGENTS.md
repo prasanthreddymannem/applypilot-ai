@@ -17,7 +17,7 @@ Follow the seven stages in SPEC in order. Make one commit per stage, verify buil
 
 - Map each change to a user story and its acceptance criteria. Document scope changes and assumptions in the requirements. Keep optional experiments separate from supported behavior.
 - From the repository root run `.venv\Scripts\python benchmarks/m0/check.py` and `.venv\Scripts\python benchmarks/m0/inference.py` after following the M0 setup. Review generated answers manually.
-- Run `npm.cmd run build`, `.venv\Scripts\python -m pytest -q` and `node tests/browser.mjs` with Chrome installed and port 18766 free. Enable TEST_IMPORT=1 with the M2 Docker image. Run locally with `.venv\Scripts\python run.py`.
+- Run `npm.cmd run build`, `.venv\Scripts\python -m pytest -q` and `node tests/browser.mjs` with Chrome installed and port 18766 free. Enable TEST_IMPORT=1 for the local reader. Run tests only in disposable data directories, never against the installed application or the real profile. Run locally with `.venv\Scripts\python run.py`.
 - Test the affected workflow through its normal entry point, including failure, retry and stale-data paths. Use controlled forms for writes. Never submit a real application during testing.
 - For extension changes read [the compatibility matrix](docs/08-extension.md) and run `node tests/extension.mjs` with Chromium and port 18767 free. Keep the public detector probe outside CI.
 - For desktop bundles follow [the release checks](docs/09-desktop.md). Use only a fresh extraction with `node tests/portable.mjs <folder>` on port 18768. Never package a working database, user files, or the entire virtual environment.

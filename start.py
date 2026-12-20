@@ -29,6 +29,28 @@ def check(path, expected):
     return path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == expected
 
 
+def prepare_gliner():
+    base = "https://huggingface.co/onnx-community/gliner_small-v2.1/resolve/8142fb00740ccea973e64b1272949ff48653df5e/"
+    for name, resource, expected in (
+        ("gliner-tokenizer.json", "tokenizer.json", "677203884d026e721115cf0daccf70ec4239545a13d6619e3e66d7151e0c9ce3"),
+        ("gliner.onnx", "onnx/model_int8.onnx", "c76c90920547fd937aaf505e7f2de5ec73168bf1c25abbb55a298104cb061400"),
+    ):
+        target = VENV / name
+        if check(target, expected):
+            continue
+        print("Downloading GLiNER for local resume reading…", flush=True)
+        with NamedTemporaryFile(dir=VENV, delete=False) as output:
+            temp = Path(output.name)
+        try:
+            with urllib.request.urlopen(base + resource, timeout=90) as response, temp.open("wb") as output:
+                shutil.copyfileobj(response, output)
+            if not check(temp, expected):
+                raise ValueError("GLiNER checksum mismatch")
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
 def prepare_model():
     destination = ROOT / "models"
     if all(check(VENV / name, digest) for name, (_, digest) in ASSETS.items()):
@@ -99,6 +121,10 @@ def main():
     install("requirements.txt")
     if "--basic" not in sys.argv:
         try:
+            install("requirements-layout.txt")
+        except (OSError, subprocess.CalledProcessError):
+            print("Docling unavailable. PDF text reading is still available.")
+        try:
             install("requirements-gemini.txt")
         except (OSError, subprocess.CalledProcessError):
             print("Gemini setup unavailable. Continuing with local features.")
@@ -110,6 +136,10 @@ def main():
             print(
                 f"Starting with keyword search. Run setup again to retry local semantic search. {error}"
             )
+        try:
+            prepare_gliner()
+        except (OSError, ValueError):
+            print("GLiNER unavailable. Check the detected sections during review.")
     if "--setup-only" not in sys.argv:
         sys.exit(subprocess.call([PYTHON, "run.py", "--open"]))
 

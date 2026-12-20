@@ -10,6 +10,8 @@ import json
 import secrets
 import time
 import subprocess
+import sys
+import importlib.util
 import sqlite3
 from contextlib import closing
 from threading import Lock
@@ -33,7 +35,7 @@ from sqlalchemy.exc import OperationalError
 
 ORIGIN = "http://127.0.0.1:8765"
 API = "/api/v1"
-PARSER_IMAGE = "applypilot-parser:m2.1"
+
 passwords = PasswordHasher()
 
 
@@ -63,6 +65,16 @@ class Selection(Entry):
     excerpt: str = Field(min_length=1, max_length=5000)
 
 
+class ResumeText(BaseModel):
+    lines: list[str] = Field(min_length=1, max_length=3000)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if sum(map(len, self.lines)) > 150000:
+            raise ValueError("Resume text is too long.")
+        return self
+
+
 class Interview(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     field: str
@@ -72,9 +84,15 @@ class Interview(BaseModel):
     confirmed: bool
 
 
+class ContactUse(BaseModel):
+    enabled: bool
+    versions: dict[UUID, int]
+
+
 class ImportBatch(BaseModel):
     request_id: UUID
     selected: list[Selection] = Field(min_length=1, max_length=250)
+    contact_use: ContactUse | None = None
 
 
 class Revision(Entry):
@@ -144,6 +162,9 @@ def reject_duplicate(db, entry, exclude=None):
 
 
 def create_app(folder: Path):
+    if (folder.resolve() == (Path(__file__).parent / "data").resolve()
+            and ("pytest" in sys.modules or ORIGIN != "http://127.0.0.1:8765")):
+        raise RuntimeError("Tests require a separate temporary data directory.")
     folder.mkdir(exist_ok=True, parents=True)
     engine = create_engine("sqlite:///" + str(folder / "bank.sqlite3"))
 
@@ -272,46 +293,14 @@ def create_app(folder: Path):
 
     parser_lock = Lock()
 
-    def parser_ready():
-        try:
-            local = subprocess.run(
-                ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-                capture_output=True, text=True, timeout=6,
-            )
-            if not local.stdout.strip().startswith(("npipe://", "unix://")):
-                return "unavailable"
-            result = subprocess.run(
-                ["docker", "image", "inspect", PARSER_IMAGE],
-                capture_output=True, timeout=8,
-            )
-            if result.returncode == 0:
-                return "ready"
-            if b"no such image" in result.stderr.lower() or b"no such object" in result.stderr.lower():
-                return "install"
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        return "unavailable"
-
     @app.get(API+"/imports/status")
     def import_status():
-        return {"status":parser_ready()}
+        return {"status": "ready" if all(importlib.util.find_spec(m) for m in ("docx","pypdf")) else "unavailable"}
 
-    @app.post(API+"/imports/prepare")
-    def prepare_parser():
-        if not parser_lock.acquire(blocking=False):
-            raise HTTPException(429, "File setup is already in progress.")
-        try:
-            if parser_ready()=="install":
-                subprocess.run(["docker","build","-t",PARSER_IMAGE,
-                                str(Path(__file__).parent/"parser")],
-                               capture_output=True, timeout=240, check=True)
-            if parser_ready()!="ready":
-                raise HTTPException(503, "Start Docker Desktop, then try again or paste your resume.")
-            return {"status":"ready"}
-        except (OSError, subprocess.SubprocessError):
-            raise HTTPException(503,"File setup failed. Check Docker and your connection or paste text.")
-        finally:
-            parser_lock.release()
+    @app.post(API+"/imports/analyze")
+    def analyze(body: ResumeText):
+        from resume_nlp import annotate
+        return annotate(body.lines)
 
     @app.post(API+"/imports/{kind}/extract")
     async def extract(request: Request, kind: Literal["pdf", "docx"]):
@@ -323,24 +312,14 @@ def create_app(folder: Path):
                 raw.extend(chunk)
                 if len(raw) > 10 * 1024**2:
                     raise HTTPException(413, "Choose a file under 10 MiB.")
-            name = "applypilot-" + uuid4().hex
-            if await run_in_threadpool(parser_ready)!="ready":
-                raise HTTPException(503,"File import is unavailable. Check Docker Desktop or paste text.")
-            args = ["docker", "run", "--rm", "--pull=never", "--name", name,
-                    "--network=none", "--read-only", "--cap-drop=ALL", "--log-driver=none",
-                    "--security-opt=no-new-privileges", "--memory=512m", "--memory-swap=512m",
-                    "--pids-limit=32", "--cpus=1", "-i", PARSER_IMAGE, kind]
+            args = [sys.executable, "-I", "-B", str(Path(__file__).parent/"parser"/"parse.py"), kind]
             try:
                 result = await run_in_threadpool(subprocess.run, args, input=bytes(raw),
-                                                 capture_output=True, timeout=20)
+                                                 capture_output=True, timeout=40)
             except subprocess.TimeoutExpired:
-                await run_in_threadpool(subprocess.run, ["docker", "kill", name],
-                                        capture_output=True, timeout=10)
-                raise HTTPException(408, "Parsing took too long. Paste the text instead.")
+                raise HTTPException(408, "Reading took too long. Try a shorter document or paste the text.")
             except OSError:
-                raise HTTPException(503, "Docker unavailable. Paste the text instead.")
-            if result.returncode == 125:
-                raise HTTPException(503, "Start Docker Desktop and build the parser image, or paste text.")
+                raise HTTPException(503, "File reader unavailable. Restart ApplyPilot or paste text.")
             if result.returncode:
                 raise HTTPException(422, "Unreadable file. Check for encryption, damage or an oversized document.")
             lines = json.loads(result.stdout)
@@ -353,9 +332,28 @@ def create_app(folder: Path):
         finally:
             parser_lock.release()
 
+    def apply_contact_use(db, policy):
+        contacts = {UUID(k): Revision.model_validate_json(raw) for k, raw in db.exec_driver_sql(
+            "SELECT id,payload FROM revisions WHERE (id,version) IN "
+            "(SELECT id,max(version) FROM revisions GROUP BY id) "
+            "AND json_extract(payload,'$.kind')='Contact' AND json_extract(payload,'$.status')='Verified'")}
+        if {k: v.version for k, v in contacts.items()} != policy.versions:
+            raise HTTPException(409, "Contact details changed. Reopen setup and review them again.")
+        for key, row in contacts.items():
+            if row.private == policy.enabled:
+                for step, status in enumerate(("Pending","Verified"), 1):
+                    save(db, key, row.model_copy(update=dict(private=not policy.enabled,
+                        version=row.version+step, status=status, changed=datetime.now(UTC))))
+
+    @app.put(API+"/contact-use")
+    def contact_use(policy: ContactUse):
+        with engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+            apply_contact_use(db, policy)
+
     @app.post(API+"/imports/commit")
     def commit(batch: ImportBatch):
-        fingerprint = digest(batch.model_dump_json())
+        fingerprint = digest(batch.model_dump_json(exclude_none=True))
         request_id = str(batch.request_id)
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
@@ -366,11 +364,15 @@ def create_app(folder: Path):
                 if receipt.digest != fingerprint:
                     raise HTTPException(409, "This review was already saved. Refresh the bank.")
                 return {"added": receipt.added}
+            if batch.contact_use is not None:
+                apply_contact_use(db, batch.contact_use)
             known = {identity(Revision.model_validate_json(row[0]), import_skill=True) for row in db.exec_driver_sql(
                 "SELECT payload FROM revisions WHERE (id,version) IN "
                 "(SELECT id,max(version) FROM revisions GROUP BY id)")}
             added = 0
             for item in batch.selected:
+                if item.kind == "Contact" and batch.contact_use is not None:
+                    item = item.model_copy(update={"private": not batch.contact_use.enabled})
                 signature = identity(item, import_skill=True)
                 if signature in known:
                     continue

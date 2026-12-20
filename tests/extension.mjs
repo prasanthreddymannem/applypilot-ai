@@ -112,14 +112,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
       mimeType: "application/pdf",
       buffer: testResume,
     });
-    await ui.getByText(/Full extracted text/).waitFor({ timeout: 30000 });
+    await ui.getByText(/Full extracted text/).waitFor({ timeout: 55000 });
     assert.equal(await ui.locator(".suggestions button").count(), 4);
-    await ui.getByText("Review all new details together").click();
-    const phone = ui.getByLabel("Allow autofill for Phone");
-    assert.equal(await phone.isChecked(), false);
-    await phone.check();
-    await ui.getByText("Approve all reviewed entries").click();
-    await ui.getByText("Import approved (4)").click();
+    await ui.getByText("Use these details to fill job applications?").waitFor();
+    await ui.getByText("Approve and save all (4)").click();
     await ui.getByText(/Imported 4/).waitFor();
   }
   await ui.getByRole("button", { name: "Applications", exact: true }).click();
@@ -362,7 +358,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel
       .locator("#reply")
       .getByText(/Posting 1 of 1/)
-      .waitFor({ timeout: 30000 });
+      .waitFor({ timeout: 55000 });
     if (gh) {
       await panel.click("#hold");
       await panel.reload();

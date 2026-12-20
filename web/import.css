@@ -92,3 +92,46 @@ dialog.resume {
   font-weight: 600;
   color: #086960;
 }
+.totals {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.totals span {
+  padding: 6px 10px;
+  background: #e7f3f2;
+  border-radius: 16px;
+  color: #154d4a;
+  font-size: 14px;
+}
+.unassigned .original {
+  max-height: 12rem;
+}
+.contactUse,
+.setup fieldset.contactUse {
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid #aacdca;
+  border-radius: 10px;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.contactUse legend {
+  font-weight: 650;
+  padding: 0 5px;
+}
+.contactUse label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.contactUse input {
+  width: 18px;
+  height: 18px;
+  accent-color: #067366;
+}
+.batch article {
+  overflow-wrap: anywhere;
+}

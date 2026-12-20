@@ -72,11 +72,18 @@ def fixture(i, kind):
 
 
 if __name__ == "__main__":
+    from resume_nlp import annotate
     tests = []
     for kind in ("pdf", "docx"):
         for i in range(10):
             raw, expected = fixture(i, kind)
             lines = [{"text": line.strip(), "where": where} for text, where in extract(raw, kind)
                      for line in text.splitlines() if line.strip()]
+            hints = annotate([line["text"] for line in lines])
+            for index, line in enumerate(lines):
+                line["heading"] = hints["headings"].get(index)
+                line["entities"] = hints["entities"].get(index)
+            if hints["warnings"]:
+                print(hints["warnings"], file=sys.stderr)
             tests.append({"lines": lines, "expected": expected})
     subprocess.run(["node", "tests/score.mjs"], input=json.dumps(tests).encode(), check=True)

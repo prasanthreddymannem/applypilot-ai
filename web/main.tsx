@@ -27,6 +27,7 @@ import { Pairings } from "./Pairings";
 import { Puzzle, Menu, ArrowRight, FileUp, ListChecks } from "lucide-react";
 import "./workspace.css";
 import { ImportResume } from "./Import";
+import { contactPolicy } from "./ContactUse";
 import { Setup } from "./Setup";
 import { GraduationCap, Contact, Upload } from "lucide-react";
 
@@ -292,7 +293,11 @@ function App() {
   function create() {
     setKey(crypto.randomUUID());
     setHistory([]);
-    setDraft({ ...blank, kind: kind || "Skill" });
+    setDraft({
+      ...blank,
+      kind: kind || "Skill",
+      private: kind === "Contact" && !contactPolicy(rows).enabled,
+    });
     setError("");
     setPanel("Add evidence");
   }
@@ -694,6 +699,7 @@ function App() {
         </div>
         {panel === "Profile setup" ? (
           <Setup
+            policy={contactPolicy(rows)}
             api={api}
             rows={Object.values(rows)}
             reload={reload}
@@ -726,14 +732,16 @@ function App() {
           />
         ) : panel === "Import resume" ? (
           <ImportResume
+            policy={contactPolicy(rows)}
             existing={Object.values(rows)}
             kinds={kinds}
             csrf={csrf}
             lock={setBusy}
-            commit={async (id, selected) => {
+            commit={async (id, selected, contact_use) => {
               const result = await api("imports/commit", "POST", {
                 request_id: id,
                 selected,
+                contact_use,
               });
               await reload();
               setQuery("");
@@ -865,7 +873,16 @@ function App() {
                 Category
                 <select
                   value={draft.kind}
-                  onChange={(e) => setDraft({ ...draft, kind: e.target.value })}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      kind: e.target.value,
+                      private:
+                        e.target.value === "Contact"
+                          ? !contactPolicy(rows).enabled
+                          : draft.private,
+                    })
+                  }
                 >
                   {kinds.map((k, i) => (
                     <option key={k} value={k}>
@@ -963,16 +980,20 @@ function App() {
                 false,
                 500,
               )}
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={draft.private}
-                  onChange={(e) =>
-                    setDraft({ ...draft, private: e.target.checked })
-                  }
-                />
-                Private · exclude from reuse
-              </label>
+              {draft.kind !== "Contact" ? (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={draft.private}
+                    onChange={(e) =>
+                      setDraft({ ...draft, private: e.target.checked })
+                    }
+                  />
+                  Private · exclude from reuse
+                </label>
+              ) : (
+                <small>Manage contact sharing in Profile setup.</small>
+              )}
               <small>Saving creates a pending version for your review.</small>
               <button disabled={busy}>Save evidence</button>
             </form>
