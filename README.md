@@ -188,6 +188,8 @@ flowchart TD
 
 ## Contribute
 
+[CI results and automation guide](docs/13-automation.md) covers the Ubuntu browser and backend checks, native Windows Server x64 candidate test, package safeguards and how to reproduce failures. The public v0.1.0 downloads retain their original platform coverage.
+
 Read the [contributor guide](https://github.com/prasanthreddymannem/applypilot-ai/blob/main/AGENTS.md). Open an issue with the platform, steps, expected behavior and actual result. Use fictional data. Never attach a real resume, workspace, export, password or pairing code.
 
 For a pull request, start from a source checkout, run the launcher once and stop it. Add a regression test and describe what you verified. These commands use Windows PowerShell with Chrome installed and the local parser image ready.

@@ -30,6 +30,7 @@ def resources(root):
     yield from ("docs/" + name + ".md" for name in (
         "01-understand", "02-design", "03-m0", "04-m1", "05-m2", "06-m3",
         "07-m4", "08-extension", "09-desktop", "10-testing", "11-review", "12-release",
+        "13-automation",
     ))
     yield from ("docs/images/" + name + ".png" for name in
                 ("bank", "fit", "import", "reuse", "extension"))
