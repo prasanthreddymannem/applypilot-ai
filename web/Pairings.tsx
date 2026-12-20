@@ -48,7 +48,7 @@ export function Pairings({
         const application = new FormData(e.currentTarget).get("job");
         setCopied(false);
         void act(async () =>
-          setCode(await api("pairing-codes", "POST", { application })),
+          setCode(await api("pairing-codes", "POST", application === "queue" ? {queue:true} : { application })),
         );
       }}
     >
@@ -79,12 +79,7 @@ export function Pairings({
           Review contacts
         </button>
       </div>
-      {!loading && !Object.keys(jobs).length ? (
-        <p>
-          Save a role in Applications first. Pairing connects the extension to
-          one saved job.
-        </p>
-      ) : (
+      {!loading && (
         <>
           <p>
             Enter the code in the extension’s side panel. Match its ID to the
@@ -104,8 +99,10 @@ export function Pairings({
                   {j.company} · {j.role}
                 </option>
               ))}
+              <option value="queue">Application queue · all jobs</option>
             </select>
           </label>
+          <p>Queue access lets this extension read your job list and matches, add jobs, switch jobs and record your confirmations. Choose one job for limited access.</p>
           <button>Create pairing code</button>
         </>
       )}

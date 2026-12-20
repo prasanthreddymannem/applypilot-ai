@@ -102,34 +102,7 @@ def install(app,engine,api):
 
     @app.post(path)
     def create(body:Job, key:UUID, repeat:bool=False):
-        if body.url:
-            try:
-                parts = urlsplit(body.url)
-                if not parts.hostname or parts.port == 0:
-                    raise ValueError
-            except ValueError:
-                raise HTTPException(422,"Enter a valid posting URL or leave it empty.")
-        job=body.model_dump()
-        with engine.begin() as db:
-            db.exec_driver_sql("BEGIN IMMEDIATE")
-            existing=applications(db)
-            if str(key) in existing:
-                if any(existing[str(key)][k]!=v for k,v in job.items()):
-                    raise HTTPException(409,"This application ID is already in use.")
-                return existing[str(key)]
-            for old in existing.values():
-                same_company=body.company.casefold()==old["company"].casefold()
-                if body.requisition and old["requisition"]:
-                    duplicate = same_company and body.requisition == old["requisition"]
-                elif body.url and old["url"]:
-                    duplicate = posting_url(body.url)==posting_url(old["url"])
-                else:
-                    duplicate = same_company and old["posting"]==body.posting and body.role.casefold()==old["role"].casefold()
-                if not repeat and duplicate:
-                    raise HTTPException(409,"Already saved. Create a separate application attempt?")
-            job["events"]=[Event(stage="Saved",at=datetime.now(UTC),evidence=[]).model_dump(mode="json")]
-            db.exec_driver_sql("INSERT INTO applications VALUES(?,?)",(str(key),json.dumps(job)))
-            return job
+        return save_job(engine, body, key, repeat)
 
     @app.get(path+"/{key}/matches")
     def match(key:UUID):
@@ -170,3 +143,36 @@ def install(app,engine,api):
             if not job or request.headers.get("if-match")!=str(len(job["events"])):
                 raise HTTPException(412,"Refresh before deleting.")
             db.exec_driver_sql("DELETE FROM applications WHERE id=?",(str(key),))
+
+
+def save_job(engine, body: Job, key: UUID, repeat=False):
+    if body.url:
+        try:
+            parts = urlsplit(body.url)
+            if not parts.hostname or parts.port == 0:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422,"Enter a valid posting URL or leave it empty.")
+    job=body.model_dump()
+    with engine.begin() as db:
+        db.exec_driver_sql("BEGIN IMMEDIATE")
+        existing=applications(db)
+        if str(key) in existing:
+            if any(existing[str(key)][k]!=v for k,v in job.items()):
+                raise HTTPException(409,"This application ID is already in use.")
+            return existing[str(key)]
+        for old in existing.values():
+            same_company=body.company.casefold()==old["company"].casefold()
+            if body.url and old["url"] and posting_url(body.url)==posting_url(old["url"]) and body.requisition.startswith(("lever/","greenhouse/")):
+                duplicate = True
+            elif body.requisition and old["requisition"]:
+                duplicate = same_company and body.requisition == old["requisition"]
+            elif body.url and old["url"]:
+                duplicate = posting_url(body.url)==posting_url(old["url"])
+            else:
+                duplicate = same_company and old["posting"]==body.posting and body.role.casefold()==old["role"].casefold()
+            if not repeat and duplicate:
+                raise HTTPException(409,"Already saved. Create a separate application attempt?")
+        job["events"]=[Event(stage="Saved",at=datetime.now(UTC),evidence=[]).model_dump(mode="json")]
+        db.exec_driver_sql("INSERT INTO applications VALUES(?,?)",(str(key),json.dumps(job)))
+        return job

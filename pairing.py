@@ -13,12 +13,31 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
-from applications import applications, evidence
-from screening import Version, available, review, valid
+from applications import Job, Event, applications, evidence, save_job
+from matching import parse, evaluate
+from screening import Version, available, review, valid, intent
 
 
 class Code(BaseModel):
+    application: UUID | None = None
+    queue: bool = False
+
+
+class Capture(BaseModel):
+    url: str = Field(pattern=r"^https://[^/\s?#@]+/[^\s?#]*$", max_length=1500)
+    company: str = Field(min_length=1, max_length=180)
+    role: str = Field(min_length=1, max_length=180)
+    posting: str = Field(min_length=1, max_length=30000)
+    requisition: str = Field(default="", max_length=100)
+
+
+class Progress(BaseModel):
     application: UUID
+    revision: int
+    action: str = Field(pattern="^(pause|resume|review|cancel|confirm)$")
+    confirmed: bool = False
+    resume: str = Field(default="", max_length=300)
+    answers: str = Field(default="", max_length=12000)
 
 
 class Secret(BaseModel):
@@ -34,6 +53,7 @@ class Control(BaseModel):
 
 
 class Scan(BaseModel):
+    application: UUID | None = None
     work: dict[str, UUID] = Field(default_factory=dict, max_length=40)
     site: str = Field(max_length=300)
     nonce: UUID
@@ -48,6 +68,7 @@ class Selection(BaseModel):
 
 
 class Screen(BaseModel):
+    reusable: bool = False
     parent: UUID | None = None
     preview: UUID
     index: int = Field(ge=0)
@@ -194,16 +215,21 @@ def install_pairing(app, engine, api):
         grant["expires"] = monotonic() + 1800
         return grant
 
-    def context(db, grant):
+    def owner(db, grant):
         if not db.exec_driver_sql(
             "SELECT 1 FROM sessions WHERE token=? AND expires>?",
             (grant["owner"], time.time()),
         ).first():
             grants.pop(grant["id"], None)
             raise HTTPException(403, "Workspace session expired. Pair again.")
+
+    def context(db, grant):
+        owner(db, grant)
         job = applications(db).get(grant["application"])
         if not job:
             raise HTTPException(404, "Paired application was removed.")
+        if grant["queue"] and summary(grant["application"],job)["state"] not in ("Saved","Preparing"):
+            raise HTTPException(409, "This job is paused or already tracked. Check the queue.")
         rows = evidence(db)
         return job, rows, fingerprint([job, rows])
 
@@ -212,15 +238,18 @@ def install_pairing(app, engine, api):
         with lock, engine.connect() as db:
             cleanup()
             job = applications(db).get(str(body.application))
-            if not job:
+            if body.queue and body.application:
+                raise HTTPException(422, "Choose queue or single job.")
+            if not body.queue and not job:
                 raise HTTPException(404, "Choose a saved application.")
             code = secrets.token_hex(8)
             key = str(uuid4())
             grants[key] = {
                 "id": key,
-                "application": str(body.application),
+                "application": str(body.application) if body.application else None,
+                "queue": body.queue,
                 "stage": "code",
-                "label": job["company"] + " · " + job["role"],
+                "label": "Application queue · all jobs" if body.queue else job["company"] + " · " + job["role"],
                 "owner": request.state.token,
                 "hash": hash_secret(code),
                 "expires": monotonic() + 120,
@@ -274,7 +303,7 @@ def install_pairing(app, engine, api):
             grant.update(
                 stage="active", hash=hash_secret(token), expires=monotonic() + 1800
             )
-            return {"token": token, "label": grant["label"]}
+            return {"token": token, "label": grant["label"], "queue": grant["queue"]}
 
     @app.post(ext + "/disconnect")
     def disconnect(request: Request):
@@ -282,10 +311,98 @@ def install_pairing(app, engine, api):
             key = authorized(request)["id"]
             grants.pop(key, None)
 
+    def queue_owner(db, request):
+        grant = authorized(request)
+        owner(db, grant)
+        if not grant["queue"]:
+            raise HTTPException(403, "Pair with Application queue to manage multiple jobs.")
+        return grant
+
+    def summary(key, job):
+        events = job["events"]
+        last = events[-1]
+        state = last["stage"]
+        if any(e["submitted"] or e["stage"] == "Applied" for e in events):
+            state = "Applied"
+        elif state == "Preparing":
+            state = {"Agent · paused": "Paused", "Agent · awaiting receipt": "Awaiting receipt"}.get(last["note"], state)
+        return dict(id=key, label=job["company"] + " · " + job["role"], url=job["url"],
+                    revision=len(events), state=state,
+                    activity=[{"at": e["at"], "step": e["note"] if e["note"].startswith("Agent · ") else e["stage"]}
+                              for e in events[-6:]])
+
+    @app.post(ext + "/queue")
+    def queue(request: Request):
+        with lock, engine.connect() as db:
+            grant = queue_owner(db, request)
+            return {"active": grant["application"],
+                    "jobs": [summary(k, v) for k, v in applications(db).items()]}
+
+    @app.post(ext + "/capture")
+    def capture(body: Capture, request: Request):
+        with lock:
+            with engine.connect() as db:
+                grant = queue_owner(db, request)
+            clauses = parse(body.posting)["requirements"]
+            if len(clauses) > 150 or any(len(c["text"]) > 2000 for c in clauses):
+                raise HTTPException(422, "Shorten long paragraphs or select the relevant requirements.")
+            if not all(v.strip() for v in (body.company, body.role, body.posting)):
+                raise HTTPException(422, "Check company, role and description.")
+            key = uuid4()
+            job = save_job(engine, Job(**body.model_dump(), requirements=clauses), key)
+            grant["application"] = str(key)
+            grant.pop("preview", None)
+            return summary(str(key), job)
+
+    @app.post(ext + "/queue/{key}")
+    def choose(key: UUID, request: Request):
+        with lock, engine.connect() as db:
+            grant = queue_owner(db, request)
+            job = applications(db).get(str(key))
+            if not job:
+                raise HTTPException(404, "Refresh your queue.")
+            grant["application"] = str(key)
+            grant.pop("preview", None)
+            records = list(evidence(db).values())
+        result = evaluate(job["requirements"], records)
+        fit = [{"text": req["text"], "status": match["status"], "why": match["why"],
+                "titles": [row["title"] for row in match["evidence"]]}
+               for req, match in zip(job["requirements"], result["matches"])]
+        return {**summary(str(key), job), "fit": fit}
+
+    @app.post(ext + "/progress")
+    def progress(body: Progress, request: Request):
+        labels = {"pause": "paused", "resume": "resumed", "review": "awaiting receipt",
+                  "cancel": "user confirmed not sent", "confirm": "user confirmed portal receipt"}
+        with lock, engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+            grant = queue_owner(db, request)
+            key = str(body.application)
+            job = applications(db).get(key)
+            if not job or key != grant["application"] or len(job["events"]) != body.revision:
+                raise HTTPException(409, "Job changed. Refresh the queue.")
+            state = summary(key, job)["state"]
+            allowed = {"Saved": ("pause","review"), "Preparing": ("pause","review"),
+                       "Paused": ("resume",), "Awaiting receipt": ("cancel","confirm")}
+            if body.action not in allowed.get(state, ()):
+                raise HTTPException(409, "Check application history before continuing.")
+            if body.action in ("review","confirm","cancel") and not body.confirmed:
+                raise HTTPException(422, "Explicit confirmation required.")
+            sent = body.action == "confirm"
+            event = Event(at=datetime.now(UTC), stage="Applied" if sent else "Preparing",
+                          note="Agent · " + labels[body.action], submitted=sent, evidence=[],
+                          resume=body.resume if sent else "", answers=body.answers if sent else "")
+            job["events"].append(event.model_dump(mode="json"))
+            db.exec_driver_sql("UPDATE applications SET payload=? WHERE id=?", (json.dumps(job), key))
+            grant.pop("preview", None)
+            return summary(key, job)
+
     @app.post(ext + "/previews")
     def preview(body: Scan, request: Request):
         with lock, engine.connect() as db:
             grant = authorized(request)
+            if grant["queue"] and str(body.application) != grant["application"]:
+                raise HTTPException(409, "Job changed. Reopen it in your queue.")
             job, rows, stamp = context(db, grant)
             ident = str(uuid4())
             grant["preview"] = (ident, monotonic() + 120, stamp, body)
@@ -408,7 +525,10 @@ def install_pairing(app, engine, api):
                         re.IGNORECASE,
                     ):
                         raise HTTPException(422, "Check the previous employer name.")
+                if body.reusable and (not body.sources or intent(field.label)[0] == "Personal terms"):
+                    raise HTTPException(422, "Reuse requires linked evidence and a non-personal question.")
                 answer = Version(
+                    reusable=body.reusable,
                     question=field.label,
                     text=body.text,
                     limit=field.limit,
