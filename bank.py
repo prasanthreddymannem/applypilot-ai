@@ -451,6 +451,18 @@ def create_app(folder: Path):
         return {"count": len(archive.records)}
 
     install(app,engine,API)
-    end_pairings=install_pairing(app,engine,API)
+    def save_profile(db, key, body, kind):
+        try:
+            entry = Entry(kind=kind, context=body.field.title() if kind=="Contact" else body.context,
+                          title=body.value, details=body.details.strip() or body.value,
+                          start=body.start, end=body.end, source="Candidate approved in Chrome profile")
+        except ValueError:
+            raise HTTPException(422, "Check the dates and required fields. Use YYYY or YYYY-MM.")
+        reject_duplicate(db, entry, key)
+        for offset, status in enumerate(("Pending", "Verified"), 1):
+            save(db, key, Revision(**entry.model_dump(), version=body.version+offset,
+                                  changed=datetime.now(UTC), status=status))
+
+    end_pairings=install_pairing(app,engine,API,save_profile)
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "dist", html=True, check_dir=False))
     return app

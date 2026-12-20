@@ -57,3 +57,46 @@ def test_queue(tmp_path):
     assert post("queue").status_code == 403
     restored = connect(client_for(tmp_path), queue=True)("queue").json()["jobs"]
     assert sorted(j["state"] for j in restored) == ["Applied", "Saved"]
+
+
+def test_scoped_profile_revisions(tmp_path):
+    from test_bank import add, ENTRY
+    c = client_for(tmp_path)
+    private = add(c, dict(ENTRY, kind="Contact", title="Secret", context="City", private=True))
+    c.post(f"evidence/{private}/confirm", headers={"if-match":"1"}).raise_for_status()
+    ordinary = connect(c, queue=True)
+    edit = dict(field="notice period", value="30 days", version=0, confirmed=True)
+    assert ordinary("profile").status_code == 403
+    assert ordinary("profile/save", edit).status_code == 403
+    post = connect(c, queue=True, profile=True)
+    assert "Secret" not in post("profile").text
+    assert post("profile/save", dict(edit, field="city")).status_code == 409
+    assert post("profile/save", dict(edit, confirmed=False)).status_code == 422
+    assert post("profile/save", dict(edit, field="email")).status_code == 422
+    post("profile/save", edit).raise_for_status()
+    record, = post("profile").json()["contacts"]
+    assert post("profile/save", edit).status_code == 409
+    change = dict(record, value="60 days", confirmed=True)
+    post("profile/save", change).raise_for_status()
+    assert post("profile/save", change).status_code == 409
+    current, = post("profile").json()["contacts"]
+    assert current["version"] == 4 and current["id"] == record["id"]
+    rows = c.get("evidence").json()
+    assert len(rows) == 2
+    assert rows[current["id"]]["title"]=="60 days"
+    field = Scan(site="https://example.org", nonce=uuid4(),
+                 controls=[dict(field="notice period", label="Notice period")])
+    assert not suggestions(field, {}, rows)[0]["value"]
+    assert suggestions(field, {}, rows, True)[0]["value"] == "60 days"
+    education = dict(edit, field="Education", value="B.Tech", context="Sample College",
+                     start="2018", end="2022")
+    assert post("profile/save", dict(education,end="2017")).status_code==422
+    post("profile/save",education).raise_for_status()
+    assert post("profile/save",dict(education,details="New details")).status_code==409
+    work = dict(edit,field="Experience",value="Engineer",context="Sample",
+                start="2022",end="Present")
+    post("profile/save", work).raise_for_status()
+    post("profile/save", dict(edit,field="Skill",value="Python")).raise_for_status()
+    assert len(post("profile").json()["career"])==3
+    c.delete("sessions/current")
+    assert post("profile").status_code == 403

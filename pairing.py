@@ -21,6 +21,26 @@ from screening import Version, available, review, valid, intent
 class Code(BaseModel):
     application: UUID | None = None
     queue: bool = False
+    profile: bool = False
+
+
+PERSONAL = {"street address", "address line 2", "notice period", "expected salary",
+            "work authorization", "relocation"}
+CONTACTS = ("full name", "first name", "last name", "email", "phone", "city",
+            "state", "country", "postal code", "current location", "work mode",
+            "linkedin", "github", "website", "portfolio", *sorted(PERSONAL))
+
+
+class ProfileEdit(BaseModel):
+    field: str
+    value: str = Field(min_length=1, max_length=120)
+    version: int = Field(ge=0)
+    id: UUID | None = None
+    confirmed: bool
+    context: str = Field(default="", max_length=160)
+    start: str = Field(default="", max_length=7)
+    end: str = Field(default="", max_length=7)
+    details: str = Field(default="", max_length=5000)
 
 
 class Capture(BaseModel):
@@ -84,46 +104,33 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def suggestions(scan, job, rows):
+def contact_field(r):
+    key = normalize(r["context"])
+    if key == "link":
+        for site in ("linkedin", "github"):
+            if re.match(rf"https?://(www\.)?{site}\.com/", r["title"], re.I):
+                return site
+    return {"name": "full name", "mobile": "phone", "email address": "email",
+            "phone number": "phone", "location": "current location"}.get(key, key)
+
+
+def suggestions(scan, job, rows, profile=False):
     fields = {}
+    skills = []
     for r in rows.values():
         if r["private"] or r["status"] != "Verified":
             continue
         source = f"{r['kind']} · {r['context']} · v{r['version']}"
         if r["kind"] == "Contact":
-            key = normalize(r["context"])
-            key = {
-                "name": "full name",
-                "mobile": "phone",
-                "email address": "email",
-                "phone number": "phone",
-                "location": "current location",
-            }.get(key, key)
-            if key == "link":
-                if re.match(
-                    r"https?://(www\.)?linkedin\.com/", r["title"], re.IGNORECASE
-                ):
-                    key = "linkedin"
-                elif re.match(r"https?://github\.com/", r["title"], re.IGNORECASE):
-                    key = "github"
-            if key in {
-                "first name",
-                "last name",
-                "full name",
-                "phone",
-                "email",
-                "country",
-                "city",
-                "state",
-                "postal code",
-                "current location",
-                "work mode",
-                "github",
-                "linkedin",
-                "website",
-                "portfolio",
-            }:
+            key = contact_field(r)
+            if key in CONTACTS and (profile or key not in PERSONAL):
                 fields.setdefault(key, []).append((r["title"], source))
+        if profile and r["kind"] == "Education":
+            fields.setdefault("degree", []).append((r["title"], source))
+            if r["context"]:
+                fields.setdefault("school", []).append((r["context"], source))
+        if profile and r["kind"] == "Skill":
+            skills.append(r["title"])
         if r["kind"] == "Experience" and r["end"] == "Present":
             for key, attr in [
                 ("current employer", "context"),
@@ -132,6 +139,8 @@ def suggestions(scan, job, rows):
             ]:
                 if r[attr]:
                     fields.setdefault(key, []).append((r[attr], source))
+    if skills:
+        fields["skills"] = [(", ".join(sorted(set(skills))), "Verified skills")]
     result = []
     for field in scan.controls:
         options = fields.get(field.field, []) if field.field != "question" else []
@@ -181,7 +190,7 @@ def suggestions(scan, job, rows):
     return result
 
 
-def install_pairing(app, engine, api):
+def install_pairing(app, engine, api, save_profile):
     # Deliberately ephemeral. A server restart drops every code, token and preview.
     grants = {}
     attempts = []
@@ -238,6 +247,8 @@ def install_pairing(app, engine, api):
         with lock, engine.connect() as db:
             cleanup()
             job = applications(db).get(str(body.application))
+            if body.profile and not body.queue:
+                raise HTTPException(422, "Profile access requires queue approval.")
             if body.queue and body.application:
                 raise HTTPException(422, "Choose queue or single job.")
             if not body.queue and not job:
@@ -248,8 +259,10 @@ def install_pairing(app, engine, api):
                 "id": key,
                 "application": str(body.application) if body.application else None,
                 "queue": body.queue,
+                "profile": body.profile,
                 "stage": "code",
-                "label": "Application queue · all jobs" if body.queue else job["company"] + " · " + job["role"],
+                "label": "Queue + profile · read and edit shared details" if body.profile else
+                         "Application queue · all jobs" if body.queue else job["company"] + " · " + job["role"],
                 "owner": request.state.token,
                 "hash": hash_secret(code),
                 "expires": monotonic() + 120,
@@ -303,7 +316,7 @@ def install_pairing(app, engine, api):
             grant.update(
                 stage="active", hash=hash_secret(token), expires=monotonic() + 1800
             )
-            return {"token": token, "label": grant["label"], "queue": grant["queue"]}
+            return {"token": token, "label": grant["label"], "queue": grant["queue"], "profile":grant["profile"]}
 
     @app.post(ext + "/disconnect")
     def disconnect(request: Request):
@@ -330,6 +343,70 @@ def install_pairing(app, engine, api):
                     revision=len(events), state=state,
                     activity=[{"at": e["at"], "step": e["note"] if e["note"].startswith("Agent · ") else e["stage"]}
                               for e in events[-6:]])
+
+    @app.post(ext + "/profile")
+    def profile(request: Request):
+        with lock, engine.connect() as db:
+            grant = queue_owner(db, request)
+            if not grant["profile"]:
+                raise HTTPException(403, "Profile approval required.")
+            rows = evidence(db)
+            shared = [r for r in rows.values() if not r["private"] and r["status"] == "Verified"]
+            contacts = [dict(field=contact_field(r), value=r["title"], id=r["id"], version=r["version"])
+                        for r in shared if r["kind"] == "Contact" and contact_field(r) in CONTACTS]
+            career = [dict(kind=r["kind"], title=r["title"], context=r["context"],
+                           start=r["start"], end=r["end"]) for r in shared
+                      if r["kind"] in ("Skill","Education","Experience")]
+            eligible = available(rows)
+            answers = [h[-1]["question"] for j in applications(db).values()
+                       for h in j.get("questions", {}).values()
+                       if h[-1]["approved"] and h[-1]["reusable"] and valid(h[-1], eligible)]
+            return dict(fields=CONTACTS, personal=sorted(PERSONAL), contacts=contacts,
+                        career=career, questions=sorted(set(answers)))
+
+    @app.post(ext + "/profile/save")
+    def update_profile(body: ProfileEdit, request: Request):
+        with lock, engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+            grant = queue_owner(db, request)
+            if not grant["profile"]:
+                raise HTTPException(403, "Profile approval required.")
+            value = body.value.strip()
+            if not body.confirmed or not value or not value.isprintable():
+                raise HTTPException(422, "Check and approve this profile detail.")
+            if body.field in ("Experience", "Education", "Skill"):
+                if body.id or body.version or (body.field != "Skill" and not body.context.strip()):
+                    raise HTTPException(422, "Add the school or employer for this new entry.")
+                if body.field == "Skill" and (body.start or body.end or body.context):
+                    raise HTTPException(422, "Add one skill without dates or employer.")
+                for row in evidence(db).values():
+                    if (row["kind"] == body.field and normalize(row["title"]) == normalize(value)
+                        and (body.field == "Skill" or (normalize(row["context"]) == normalize(body.context)
+                             and (not body.start or not row["start"] or row["start"]==body.start)))):
+                        raise HTTPException(409, "Check the existing evidence before adding a duplicate.")
+                save_profile(db, uuid4(), body, body.field)
+                grant.pop("preview", None)
+                return {"saved": True}
+            if body.field not in CONTACTS or body.context or body.start or body.end or body.details:
+                raise HTTPException(422, "Choose a supported profile detail.")
+            if body.field == "email" and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+                raise HTTPException(422, "Enter a valid email address.")
+            if body.field in ("linkedin","github","website","portfolio") and not re.fullmatch(r"https://[^\s/@]+(?:/\S*)?",value):
+                raise HTTPException(422, "Enter a public HTTPS address.")
+            matches = [r for r in evidence(db).values() if r["kind"] == "Contact" and contact_field(r)==body.field]
+            if matches:
+                r = matches[0]
+                if len(matches)!=1 or r["private"] or r["status"]!="Verified":
+                    raise HTTPException(409, "Resolve private, unverified or conflicting details in the bank first.")
+                if str(body.id)!=r["id"] or body.version!=r["version"]:
+                    raise HTTPException(409, "Profile changed. Reopen the profile.")
+                if value == r["title"]:
+                    return {"saved": True}
+            elif body.id or body.version:
+                raise HTTPException(409, "Profile changed. Reopen the profile.")
+            save_profile(db, body.id or uuid4(), body, "Contact")
+            grant.pop("preview",None)
+            return {"saved": True}
 
     @app.post(ext + "/queue")
     def queue(request: Request):
@@ -419,7 +496,7 @@ def install_pairing(app, engine, api):
                 ]
             return {
                 "preview": ident,
-                "values": suggestions(body, job, rows),
+                "values": suggestions(body, job, rows, grant["profile"]),
                 "work": work,
             }
 
@@ -447,7 +524,7 @@ def install_pairing(app, engine, api):
             ):
                 raise HTTPException(409, "Page changed. Scan again.")
             del grant["preview"]
-            values = suggestions(scan, job, rows)
+            values = suggestions(scan, job, rows, grant["profile"])
             return {
                 str(i): values[i]["value"] for i in body.indices if values[i]["value"]
             }

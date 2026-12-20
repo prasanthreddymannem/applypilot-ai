@@ -183,7 +183,13 @@ function App() {
     const info = await api("state");
     csrf = info.csrf;
     setSession(info);
-    if (info.logged) await reload();
+    if (info.logged) {
+      await reload();
+      if (location.hash === "#import") {
+        window.history.replaceState(null, "", location.pathname);
+        setPanel("Import resume");
+      }
+    }
   }
   useEffect(() => {
     void run(initialize);

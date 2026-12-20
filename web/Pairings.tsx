@@ -48,7 +48,7 @@ export function Pairings({
         const application = new FormData(e.currentTarget).get("job");
         setCopied(false);
         void act(async () =>
-          setCode(await api("pairing-codes", "POST", application === "queue" ? {queue:true} : { application })),
+          setCode(await api("pairing-codes", "POST", application === "profile" ? {queue:true,profile:true} : application === "queue" ? {queue:true} : { application })),
         );
       }}
     >
@@ -100,9 +100,11 @@ export function Pairings({
                 </option>
               ))}
               <option value="queue">Application queue · all jobs</option>
+              <option value="profile">Queue + candidate profile</option>
             </select>
           </label>
           <p>Queue access lets this extension read your job list and matches, add jobs, switch jobs and record your confirmations. Choose one job for limited access.</p>
+          <p>Profile access also shares verified non-private contacts, preferences, education, roles, skills and reusable question titles. Chrome can edit shared contacts and preferences and add verified skills, roles and education.</p>
           <button>Create pairing code</button>
         </>
       )}
