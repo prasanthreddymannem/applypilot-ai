@@ -109,7 +109,10 @@ export function extract(lines: Line[], file: string) {
         end,
         details,
       ]).toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g," ");
-      if (!title || seen.has(key)) {
+      // A split header has no employer or dates yet. Compare complete records
+      // after assembly so a repeated title cannot swallow another job.
+      const incomplete = (kind === "Experience" || kind === "Education") && (!context || !start);
+      if (!title || (!incomplete && seen.has(key))) {
         last = seen.get(key);
         if (last && ["Experience","Education","Project"].includes(kind)) {
           last.excerpt += "\n" + line.text;
@@ -204,14 +207,24 @@ export function extract(lines: Line[], file: string) {
         !last.context &&
         !last.start &&
         !bullet &&
-        !dates &&
-        rolePattern.test(last.title) &&
+        (rolePattern.test(last.title) !== rolePattern.test(text)) &&
         text.length <= 160 &&
-        lines[index + 1]?.text.match(range)?.[0] === lines[index + 1]?.text
+        (dates || (lines[index + 1] && lines[index + 1].text.match(range)?.[0] === lines[index + 1].text))
       ) {
-        last.context = text;
-        last.excerpt += "\n" + line.text;
-        continue;
+        const name = text.replace(range,"").replace(/[|,\s–—-]+$/, "").trim();
+        if (name && !standalone && !/[|]/.test(name) && !action.test(last.title)) {
+          if (rolePattern.test(last.title)) last.context = name;
+          else {
+            last.context = last.title;
+            last.title = name;
+          }
+          if (dates) {
+            last.start = normalize(dates[1]);
+            last.end = normalize(dates[2]);
+          }
+          append(last,line,text);
+          continue;
+        }
       }
       if (
         last &&
@@ -241,6 +254,8 @@ export function extract(lines: Line[], file: string) {
       ) {
         parts.reverse();
       }
+      if (section === "Education" && parts.length === 2 &&
+          !degree.test(parts[0]) && degree.test(parts[1])) parts.reverse();
       const title = parts.shift()?.trim() || text;
       add(
         section,
@@ -257,8 +272,9 @@ export function extract(lines: Line[], file: string) {
   }
   const grouped = new Map<string, Candidate>();
   return results.filter(item => {
-    if (!["Experience","Education"].includes(item.kind) || !item.context || !item.start) return true;
-    const id = [item.kind,item.title,item.context,item.start,item.end].join("|").toLowerCase().replace(/\s+/g," ");
+    if (!["Experience","Education"].includes(item.kind) || !item.context) return true;
+    const id = JSON.stringify([item.kind,item.title,item.context,item.start,item.end,
+      item.start ? "" : item.details]).toLowerCase().replace(/\s+/g," ");
     const prior = grouped.get(id);
     if (!prior) { grouped.set(id,item); return true; }
     if (prior.source.length + item.source.length > 496 ||

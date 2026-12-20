@@ -8,6 +8,8 @@ assert.deepEqual(records.map(r=>[r.title,r.context,r.start,r.end]),[["Assistant 
 assert.match(records[0].details,/Maintained APIs\nImproved dashboards\nMigrated/);
 assert.match(records[2].details,/Reduced manual review/);
 const header = "Developer | TCS | Jan 2020 - Dec 2022";
+assert.equal(group("Education","B.Tech | Example","B.Tech | Example").length,1);
+assert.deepEqual(group("Experience","Engineer","TCS","2020 - 2022","Engineer","TCS","2023 - Present").map(r=>r.start),["2020","2023"]);
 const work=group("Work experience",header,"- Built APIs",header,"- Maintained billing","Senior Engineer | TCS | 01/2023 - Present");
 assert.equal(work.length,2);
 assert.match(work[0].excerpt,/Built APIs[\s\S]*Maintained billing/);
