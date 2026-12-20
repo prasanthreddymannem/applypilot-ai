@@ -4,7 +4,10 @@ import { once } from "node:events";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
-const python = process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python";
+const python =
+  process.platform === "win32"
+    ? ".venv/Scripts/python.exe"
+    : ".venv/bin/python";
 const server = spawn(
   python,
   [
@@ -70,6 +73,20 @@ try {
     .waitFor();
   await click("Menu");
   await wide("welcome");
+  await click("Profile setup");
+  await page.getByLabel("Interview topic").selectOption("notice period");
+  await fill("Your answer", "30 days");
+  await click("Review answer");
+  await page.getByText("30 days", { exact: true }).waitFor();
+  await click("Confirm and save");
+  await page.getByText(/Saved notice period/).waitFor();
+  await narrow("profile-interview");
+  await click("Undo last save");
+  await page.getByText(/Last interview entry removed/).waitFor();
+  await click("Gemini");
+  await page.getByText(/test attempts today/).waitFor();
+  await click("Close");
+  await wide("welcome");
   if (process.env.TEST_IMPORT) {
     for (const kind of ["pdf", "docx"]) {
       const buffer = execFileSync(python, [
@@ -77,6 +94,7 @@ try {
         `import sys; sys.path.insert(0,'tests'); from resumes import fixture; sys.stdout.buffer.write(fixture(1,'${kind}')[0])`,
       ]);
       await click("Import resume");
+      await page.getByLabel(/Keep the original file/).check();
       const upload = page.locator("input[type=file]");
       await upload.setInputFiles({
         name: "broken." + kind,
@@ -113,6 +131,15 @@ try {
         await click("Delete evidence");
       }
     }
+    await click("Profile setup");
+    await click("Resumes");
+    await page.getByText("example.pdf", { exact: true }).waitFor();
+    await page.getByText("example.docx", { exact: true }).waitFor();
+    assert.equal(await page.locator(".savedFile").count(), 2);
+    await page.locator(".savedFile button").first().click();
+    await click("Delete file");
+    await page.locator(".savedFile").last().waitFor();
+    await click("Close");
   }
   await click("Add evidence");
   await fill("Skill name", "PostgreSQL");

@@ -1,5 +1,7 @@
 # ApplyPilot AI · Product requirements
 
+**Current scope** follows [SPEC](SPEC.md). This document records the original product. The new staged plan adds a local interview, optional Gemini, saved resumes and eventually opt-in Autopilot under strict limits. Submission remains manual today. LinkedIn and Naukri support link import only.
+
 Proposed v1 for agreement · 19 December 2026 · GeeksforGeeks Build with Codex
 
 ## Product decision

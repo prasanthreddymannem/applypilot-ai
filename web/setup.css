@@ -1,0 +1,73 @@
+.setup fieldset,
+.setup .savedFile {
+  display: grid;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.setup .switch {
+  display: flex;
+  gap: 4px;
+  background: #edf3f3;
+  padding: 4px;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+.setup .switch button {
+  flex: 1;
+  background: transparent;
+  color: #264745;
+  padding: 9px;
+  font-size: 14px;
+  justify-content: center;
+}
+.setup .switch [aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #163e3e25;
+}
+.setup .bubble,
+.setup .reply,
+.setup [role="status"] {
+  background: #eaf5f1;
+  padding: 16px;
+  border-radius: 4px 16px 16px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.setup .reply {
+  margin-left: 24px;
+  background: #eff2f9;
+  border-radius: 16px 4px 16px 16px;
+}
+.setup .savedFile {
+  border-top: 1px solid #dce4e3;
+  padding-top: 12px;
+  gap: 8px;
+}
+.setup small {
+  color: #4f6564;
+  line-height: 1.5;
+}
+.setup a {
+  color: #056b60;
+}
+.setup .actions {
+  flex-wrap: wrap;
+}
+label.retain {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+label.retain input {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: #067366;
+}

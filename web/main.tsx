@@ -27,6 +27,7 @@ import { Pairings } from "./Pairings";
 import { Puzzle, Menu, ArrowRight, FileUp, ListChecks } from "lucide-react";
 import "./workspace.css";
 import { ImportResume } from "./Import";
+import { Setup } from "./Setup";
 import { GraduationCap, Contact, Upload } from "lucide-react";
 
 const kinds = [
@@ -155,6 +156,7 @@ function App() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [panel, setPanel] = useState("");
+  const [fromSetup, setFromSetup] = useState(false);
   const [key, setKey] = useState("");
   const [history, setHistory] = useState<Row[]>([]);
   const [draft, setDraft] = useState<Entry>(blank);
@@ -201,6 +203,7 @@ function App() {
     } else dialog.current?.close();
   }, [panel]);
   function close() {
+    setFromSetup(false);
     setPanel("");
     setError("");
     setHistory([]);
@@ -404,6 +407,10 @@ function App() {
       >
         <Brand />
         <nav>
+          <button onClick={() => setPanel("Profile setup")}>
+            <Contact size={18} />
+            Profile setup
+          </button>
           <button
             className={jobs ? "active" : ""}
             onClick={() => applications()}
@@ -685,7 +692,18 @@ function App() {
             <X />
           </button>
         </div>
-        {panel === "Browser extension" ? (
+        {panel === "Profile setup" ? (
+          <Setup
+            api={api}
+            rows={Object.values(rows)}
+            reload={reload}
+            lock={setBusy}
+            openImport={() => {
+              setFromSetup(true);
+              setPanel("Import resume");
+            }}
+          />
+        ) : panel === "Browser extension" ? (
           <Pairings
             api={api}
             initial={pairedJob}
@@ -722,6 +740,7 @@ function App() {
               setFilter("");
               setKind("");
               close();
+              if (fromSetup) setPanel("Profile setup");
               setNotice(
                 "Imported " +
                   result.added +
@@ -734,8 +753,9 @@ function App() {
           <form onSubmit={backup}>
             <p>
               Exports include private notes and all versions in unencrypted
-              JSON. Store the file securely. Restore only a trusted backup into
-              an empty bank.
+              JSON. Saved resume files, settings and keys are excluded. Store
+              the file securely. Restore only a trusted backup into an empty
+              bank.
             </p>
             <label>
               Workspace password

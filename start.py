@@ -99,6 +99,11 @@ def main():
     install("requirements.txt")
     if "--basic" not in sys.argv:
         try:
+            install("requirements-gemini.txt")
+        except (OSError, subprocess.CalledProcessError):
+            print("Gemini setup unavailable. Continuing with local features.")
+    if "--basic" not in sys.argv:
+        try:
             install("requirements-search.txt")
             prepare_model()
         except (OSError, ValueError, subprocess.CalledProcessError) as error:

@@ -1,5 +1,11 @@
 # ApplyPilot AI
 
+**Source checkout · [Stage 1](docs/SPEC.md)** — Start the app, unlock it and choose **Profile setup**. Import a resume and optionally keep the original before selecting a file. Review the extracted entries, then answer one interview prompt at a time. Confirm each new fact. Contact sharing is opt-in. Country, skill, screening and diversity notes stay private in Career stories. Use **Resumes** to download or remove originals. The browser still requires choosing the attachment manually.
+
+**Gemini is optional.** The standard launcher attempts to install the [Google Gen AI SDK](https://github.com/googleapis/python-genai) (Apache 2.0) and [keyring](https://github.com/jaraco/keyring) (MIT). Both are installed locally and excluded from starter archives. Under **Profile setup → Gemini**, review the [provider terms](https://ai.google.dev/gemini-api/terms) before testing. A fixed diagnostic goes to [Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). The [Flash setting](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash) is reserved for future use. No resume or interview content goes to Gemini in this stage. The counter measures local attempts only. Remove the saved key before moving the workspace. The key is tied to your OS account and workspace path.
+
+The local database is unencrypted. JSON exports include private evidence but omit original files, Gemini settings and keys. For a complete data backup, close ApplyPilot and copy the data directory to protected storage. Migration from version 3 creates a verified pre-m4 SQLite backup. For rollback, close the app, preserve the current data directory, and use a copy of the backup named bank.sqlite3 in a fresh data directory with the previous application version.
+
 [![CI](https://github.com/prasanthreddymannem/applypilot-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/prasanthreddymannem/applypilot-ai/actions/workflows/ci.yml)
 
 **Keep the evidence behind your answers. Reuse it on your next application.**

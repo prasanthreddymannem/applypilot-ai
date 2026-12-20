@@ -1,4 +1,7 @@
 import hashlib
+from urllib.parse import unquote
+from onboarding import install_setup, store_resume
+from pairing import CONTACTS, contact_field
 import re
 from pairing import install_pairing
 from applications import Application, applications, install
@@ -58,6 +61,15 @@ class Entry(BaseModel):
 
 class Selection(Entry):
     excerpt: str = Field(min_length=1, max_length=5000)
+
+
+class Interview(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    field: str
+    topic: str = Field(default="", max_length=120)
+    answer: str = Field(min_length=1, max_length=5000)
+    share: bool = False
+    confirmed: bool
 
 
 class ImportBatch(BaseModel):
@@ -147,7 +159,7 @@ def create_app(folder: Path):
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         prior = conn.exec_driver_sql("PRAGMA user_version").scalar()
-        if prior in (1, 2):
+        if prior in (1, 2, 3):
             # Use a separate reader to include committed WAL pages while writes are locked.
             backup = folder / (f"pre-m{prior+1}-" + uuid4().hex + ".sqlite3")
             with closing(sqlite3.connect(folder / "bank.sqlite3")) as source, \
@@ -334,6 +346,9 @@ def create_app(folder: Path):
             lines = json.loads(result.stdout)
             if not lines:
                 raise HTTPException(422, "No readable text. For a scan, paste transcribed text instead.")
+            if "x-save-resume" in request.headers:
+                await run_in_threadpool(store_resume, engine, raw,
+                                        unquote(request.headers["x-save-resume"]), kind)
             return lines
         finally:
             parser_lock.release()
@@ -449,6 +464,43 @@ def create_app(folder: Path):
             for key,job in archive.jobs.items():
                 db.exec_driver_sql("INSERT INTO applications VALUES(?,?)",(str(key),job.model_dump_json()))
         return {"count": len(archive.records)}
+
+    install_setup(app, engine, API, folder)
+
+    @app.post(API+"/interview")
+    def interview(body: Interview):
+        field = body.field
+        if not body.confirmed or field not in (*CONTACTS, "skill experience", "country authorization",
+                                                "screening question", "diversity preference"):
+            raise HTTPException(422, "Review and confirm this answer first.")
+        specific = field in ("skill experience", "country authorization", "screening question")
+        if specific and not body.topic:
+            raise HTTPException(422, "Specify the skill, country or question.")
+        contact = field in CONTACTS
+        if contact and len(body.answer) > 120:
+            raise HTTPException(422, "Use up to 120 characters for contact details.")
+        context = field if not specific else field + " · " + body.topic
+        if field == "email" and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", body.answer):
+            raise HTTPException(422, "Check the email address.")
+        if field in ("github", "linkedin", "website", "portfolio") and not re.fullmatch(r"https://[^\s/]+.*", body.answer):
+            raise HTTPException(422, "Enter an https:// link.")
+        entry = Entry(kind="Contact" if contact else "Story", title=body.answer if contact else field.title(),
+                      details=body.answer, context=context, private=not contact or not body.share,
+                      source="Confirmed in setup interview")
+        key = uuid4()
+        with engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+            for (raw,) in db.exec_driver_sql("SELECT payload FROM revisions WHERE (id,version) IN "
+                                             "(SELECT id,max(version) FROM revisions GROUP BY id)"):
+                row = json.loads(raw)
+                if row["kind"] == entry.kind and row["status"] != "Withdrawn" and (
+                    contact_field(row) == field if contact else row["context"].casefold() == context.casefold()
+                ):
+                    raise HTTPException(409, "Already in your bank. Edit the existing entry there.")
+            for version, status in enumerate(("Pending", "Verified"), 1):
+                save(db, key, Revision(**entry.model_dump(), version=version,
+                                       changed=datetime.now(UTC), status=status))
+        return {"id": str(key)}
 
     install(app,engine,API)
     def save_profile(db, key, body, kind):

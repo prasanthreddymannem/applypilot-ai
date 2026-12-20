@@ -23,7 +23,7 @@ def endpoint():
     if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
             or parsed.path != "/v1/chat/completions"):
         return None
-    if parsed.scheme == "https" or (parsed.scheme=="http" and parsed.hostname in ("127.0.0.1","::1","localhost")):
+    if parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1","::1","localhost"):
         return url
     return None
 

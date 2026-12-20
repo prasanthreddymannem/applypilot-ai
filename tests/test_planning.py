@@ -33,6 +33,8 @@ def test_provider_consent_and_response_validation(tmp_path,monkeypatch):
         assert calls[0]==planner.planning_request(body["instruction"],body["state"])
         monkeypatch.setenv("PILOT_PLANNER_URL","http://example.org/v1/chat/completions")
         assert planner.endpoint() is None
+        monkeypatch.setenv("PILOT_PLANNER_URL","https://example.org/v1/chat/completions")
+        assert planner.endpoint() is None
     finally:
         server.shutdown()
         thread.join()

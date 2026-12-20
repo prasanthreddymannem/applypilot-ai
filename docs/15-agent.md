@@ -1,5 +1,7 @@
 # Applying from the Chrome side panel
 
+[SPEC](SPEC.md) governs future stages. The dashboard can now retain original files, but the extension still needs you to choose a file. The Gemini setup test is independent of the earlier experimental planning benchmark. Use only local planning endpoints.
+
 Source checkout only. Use the local server and extension from the same checkout. The public preview predates this workflow.
 
 ## Give the assistant a goal

@@ -75,6 +75,7 @@ export function ImportResume({
   const [lines, setLines] = useState<Line[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [file, setFile] = useState("");
+  const [retain, setRetain] = useState(false);
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const [id, setId] = useState("");
@@ -118,7 +119,10 @@ export function ImportResume({
       throw Error("Select a nonempty PDF or DOCX up to 10 MiB.");
     const response = await fetch("/api/v1/imports/" + kind + "/extract", {
       method: "POST",
-      headers: { "X-Pilot": csrf },
+      headers: {
+        "X-Pilot": csrf,
+        ...(retain ? { "X-Save-Resume": encodeURIComponent(file.name) } : {}),
+      },
       body: file,
     });
     const data = await response.json();
@@ -177,10 +181,17 @@ export function ImportResume({
     <div className="importer">
       {!file ? (
         <>
-          <p>
-            Only items you approve will be saved. Your original file stays on
-            this computer.
-          </p>
+          <p>Only reviewed entries you approve join your evidence bank.</p>
+          <label className="retain">
+            <input
+              type="checkbox"
+              checked={retain}
+              disabled={working}
+              onChange={(e) => setRetain(e.target.checked)}
+            />
+            Keep the original file in my local resume library as soon as it
+            opens, even if I cancel review.
+          </label>
           {parser !== "ready" && parser !== "checking" && (
             <div className="quote">
               <strong>Paste text below to start immediately</strong>
@@ -253,6 +264,9 @@ export function ImportResume({
             <strong>
               <FileText size={16} /> {file}
             </strong>
+            {retain && file !== "Pasted resume" && (
+              <small>Saved in Profile setup</small>
+            )}
             <button
               disabled={working}
               className="secondary"

@@ -1,5 +1,7 @@
 # ApplyPilot AI architecture and delivery plan
 
+[SPEC](SPEC.md) supersedes the original roadmap. Keep one local FastAPI, SQLite, dashboard and extension application. Stage 1 retains the isolated parser and evidence revisions. Migration m4 adds optional original files and Gemini settings. Only the operating system stores the key. Model suggestions cannot authorize actions. New ML components and a background submission worker belong to later stages.
+
 Design for review · 19 December 2026 · No implementation or benchmark results yet
 
 [Product requirements](01-understand.md) define US1–US6 and the release criteria. Two refinements govern this design. US5 starts with a reusable detector for standard controls. Greenhouse is a candidate for testing alongside Lever and other portals. Local answer generation gets an early benchmark and a separate release decision. The model-free path is always available.
