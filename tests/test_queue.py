@@ -1,4 +1,19 @@
 from test_bank import client_for
+from uuid import uuid4
+from pairing import Scan, suggestions
+
+
+def test_two_current_roles_require_selection():
+    rows = {str(uuid4()): dict(kind="Experience", title=title, context=company,
+                               start="2022", end="Present", status="Verified",
+                               version=1, private=False)
+            for title, company in [("Engineer", "Sample"), ("Analyst", "Example")]}
+    scan = Scan(site="https://example.org", nonce=uuid4(),
+                controls=[dict(field=name, label=name)
+                          for name in ("current employer", "current title")])
+    results = suggestions(scan, {}, rows)
+    assert [r["value"] for r in results] == ["", ""]
+    assert all(r["reason"] == "Multiple verified values" for r in results)
 
 
 def connect(client, **scope):
