@@ -37,6 +37,7 @@ jobs:
           npm run build
           node tests/grouping.mjs
           node tests/boards.mjs
+          node tests/agent.mjs
       - name: Install and check Python wheels
         run: |
           python -m venv .venv

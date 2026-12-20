@@ -415,16 +415,29 @@ def install_pairing(app, engine, api, save_profile):
             return {"active": grant["application"],
                     "jobs": [summary(k, v) for k, v in applications(db).items()]}
 
+    def posting_requirements(body):
+        clauses = parse(body.posting)["requirements"]
+        if len(clauses) > 150 or any(len(c["text"]) > 2000 for c in clauses):
+            raise HTTPException(422, "Shorten long paragraphs or select the relevant requirements.")
+        if not all(v.strip() for v in (body.company, body.role, body.posting)):
+            raise HTTPException(422, "Check company, role and description.")
+        return clauses
+
+    @app.post(ext + "/assess")
+    def assess(body: Capture, request: Request):
+        with lock, engine.connect() as db:
+            queue_owner(db, request)
+            records = list(evidence(db).values())
+        statuses = [item["status"] for item in evaluate(posting_requirements(body), records)["matches"]]
+        return dict(matched=statuses.count("Matched"), related=statuses.count("Related"),
+                    missing=statuses.count("Missing"), total=len(statuses))
+
     @app.post(ext + "/capture")
     def capture(body: Capture, request: Request):
         with lock:
             with engine.connect() as db:
                 grant = queue_owner(db, request)
-            clauses = parse(body.posting)["requirements"]
-            if len(clauses) > 150 or any(len(c["text"]) > 2000 for c in clauses):
-                raise HTTPException(422, "Shorten long paragraphs or select the relevant requirements.")
-            if not all(v.strip() for v in (body.company, body.role, body.posting)):
-                raise HTTPException(422, "Check company, role and description.")
+            clauses = posting_requirements(body)
             key = uuid4()
             job = save_job(engine, Job(**body.model_dump(), requirements=clauses), key)
             grant["application"] = str(key)

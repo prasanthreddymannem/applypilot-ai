@@ -36,7 +36,11 @@ def test_queue(tmp_path):
     assert post("queue").json()["jobs"] == []
     body = dict(url="https://jobs.lever.co/test/1", company="Test", role="Analyst",
                 posting="Required: SQL", requisition="lever/test/1")
+    assessment = post("assess", body).json()
+    assert assessment["missing"] == 1 and assessment["matched"] == 0
+    assert post("queue").json()["jobs"] == []
     first = post("capture", body).json()
+    assert connect(c, application=first["id"])("assess", body).status_code == 403
     assert post("capture", body).status_code == 409
     assert post("capture", dict(body, url=body["url"]+"2", requisition="lever/test/12")).is_success
     assert post("queue/"+first["id"]).json()["fit"][0]["status"] == "Missing"
