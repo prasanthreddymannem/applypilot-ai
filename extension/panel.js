@@ -50,11 +50,160 @@ async function state() {
   $("job").textContent = data.label || "";
   $("preview").hidden = true;
   active = null;
+  clearProfile();
+  clearCareer();
+  $("profile").hidden = !(data.connected && data.profile);
+  $("profile").open = false;
   $("queue").hidden = !(data.connected && data.queue);
   $("assist").hidden = false;
   $("pendingReceipt").hidden = $("finish").hidden = true;
   if (!$("queue").hidden) await refreshQueue();
 }
+let profileData;
+function clearProfile() {
+  profileData = null;
+  $("detail").replaceChildren();
+  $("career").replaceChildren();
+  $("detailValue").value =
+    $("savedDetail").textContent =
+    $("detailHint").textContent =
+      "";
+  $("saveDetail").disabled = true;
+}
+function clearCareer() {
+  for (const id of [
+    "careerTitle",
+    "careerContext",
+    "careerStart",
+    "careerEnd",
+    "careerDetails",
+  ])
+    $(id).value = "";
+  $("newEvidence").open = false;
+}
+$("kind").onchange = () => {
+  $("careerDates").hidden = $("kind").value === "Skill";
+};
+click("addCareer", async () => {
+  const field = $("kind").value;
+  const body = {
+    field,
+    version: 0,
+    value: $("careerTitle").value,
+    details: $("careerDetails").value,
+    confirmed: true,
+  };
+  if (field !== "Skill")
+    Object.assign(body, {
+      context: $("careerContext").value,
+      start: $("careerStart").value,
+      end: $("careerEnd").value,
+    });
+  await send("saveProfile", { body });
+  clearCareer();
+  $("preview").hidden = $("summary").hidden = true;
+  await loadProfile();
+  if (active) await refreshQueue(active.id);
+  message("Added verified evidence. Scan again for updated suggestions.");
+});
+function showDetail() {
+  if (!profileData) return;
+  const field = $("detail").value;
+  const matches = profileData.contacts.filter((c) => c.field === field);
+  $("savedDetail").textContent = "";
+  $("detailValue").value = matches.length === 1 ? matches[0].value : "";
+  $("detailValue").disabled = $("saveDetail").disabled = matches.length > 1;
+  const hints = {
+    "expected salary":
+      "Include currency and pay period. Check each offer separately.",
+    "work authorization":
+      "Include the country and status. Country-specific eligibility and sponsorship questions stay manual.",
+    "notice period": "Include units, for example 30 days.",
+    relocation: "Give a general preference only. Check each destination.",
+  };
+  $("detailHint").textContent =
+    matches.length > 1
+      ? "Multiple values. Resolve them in your bank."
+      : hints[field] ||
+        "Saved as a verified, non-private contact. You choose when to share it.";
+}
+async function loadProfile(selected) {
+  clearProfile();
+  const data = await send("profile");
+  if (!$("profile").open) return;
+  profileData = data;
+  for (const name of data.fields) {
+    const saved = data.contacts.some((c) => c.field === name);
+    node(
+      $("detail"),
+      "option",
+      (saved ? "✓ " : "") + name[0].toUpperCase() + name.slice(1),
+    ).value = name;
+  }
+  if (data.fields.includes(selected)) $("detail").value = selected;
+  for (const kind of ["Experience", "Education", "Skill"]) {
+    const records = data.career.filter((r) => r.kind === kind);
+    const group = node($("career"), "details", "");
+    node(group, "summary", kind + " · " + records.length);
+    for (const item of records)
+      node(
+        group,
+        "p",
+        [item.title, item.context, item.start, item.end]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    if (!records.length)
+      node(group, "small", "Import and approve this evidence to include it.");
+  }
+  const questions = node($("career"), "details", "");
+  node(questions, "summary", "Reusable answers · " + data.questions.length);
+  for (const title of data.questions) node(questions, "p", title);
+  if (!data.questions.length)
+    node(
+      questions,
+      "small",
+      "Use Prepare answer on a question, link evidence and opt into reuse.",
+    );
+  showDetail();
+}
+let requestedField;
+$("profile").ontoggle = () => {
+  if (!$("profile").open) return clearProfile();
+  const field = requestedField;
+  requestedField = null;
+  run(() => loadProfile(field));
+};
+$("detail").onchange = showDetail;
+click("refreshProfile", () => loadProfile($("detail").value));
+click("importResume", () =>
+  chrome.windows.create({
+    type: "popup",
+    url: "http://127.0.0.1:8765/#import",
+    width: 980,
+    height: 780,
+  }),
+);
+click("saveDetail", async () => {
+  const field = $("detail").value;
+  const prior = profileData.contacts.find((c) => c.field === field);
+  const value = $("detailValue").value.trim();
+  if (!value) throw Error("Enter a value before saving.");
+  await send("saveProfile", {
+    body: {
+      field,
+      value,
+      id: prior?.id,
+      version: prior?.version || 0,
+      confirmed: true,
+    },
+  });
+  const rescan = !$("preview").hidden;
+  $("preview").hidden = $("summary").hidden = true;
+  await loadProfile(field);
+  $("savedDetail").textContent = "Verified and saved.";
+  if (rescan) await scan();
+});
 let approvalTimer;
 async function finishPairing() {
   clearTimeout(approvalTimer);
@@ -133,7 +282,10 @@ async function scan(work = {}) {
   const summary = node(skipped, "summary", "");
   let skippedCount = 0;
   data.controls.forEach((field, i) => {
-    const inactive = !data.values[i].value && field.field !== "question";
+    const inactive =
+      !data.values[i].value &&
+      field.field !== "question" &&
+      (!field.field || $("profile").hidden);
     if (inactive) skippedCount++;
     const card = node(inactive ? skipped : $("fields"), "div", "", "card");
     const row = node(card, "label", "", "choice");
@@ -142,6 +294,23 @@ async function scan(work = {}) {
       const check = node(row, "input", "");
       check.type = "checkbox";
       check.value = i;
+      if (
+        [
+          "notice period",
+          "expected salary",
+          "relocation",
+          "work authorization",
+          "street address",
+          "address line 2",
+        ].includes(field.field)
+      ) {
+        check.dataset.individual = "true";
+        node(
+          card,
+          "small",
+          "Check this detail for this job and select it individually.",
+        );
+      }
       check.onchange = count;
     }
     node(
@@ -151,6 +320,32 @@ async function scan(work = {}) {
     );
     if (value) node(card, "div", value, "value");
     node(card, "small", data.reasons[i] || source || reason);
+    if (
+      !value &&
+      field.field &&
+      field.field !== "question" &&
+      !$("profile").hidden &&
+      reason === "No verified value" &&
+      !field.field.startsWith("work.") &&
+      ![
+        "school",
+        "degree",
+        "skills",
+        "current employer",
+        "current title",
+        "start date",
+      ].includes(field.field)
+    ) {
+      const edit = node(card, "button", "Add to profile", "link");
+      edit.onclick = () => {
+        if ($("profile").open) run(() => loadProfile(field.field));
+        else {
+          requestedField = field.field;
+          $("profile").open = true;
+        }
+        $("profile").scrollIntoView();
+      };
+    }
     if (field.field === "question") {
       const button = node(card, "button", "Prepare answer", "link");
       button.onclick = () => run(() => review(i, field, value));
@@ -308,8 +503,18 @@ async function showResults() {
   const when = discovery
     ? new Date(discovery.checked).toLocaleString()
     : "checking";
-  $("watchStatus").textContent =
-    watch.url + " · " + (watch.filter || "all roles") + " · " + when;
+  const sources = watch.sources || [watch];
+  $("watchStatus").textContent = when;
+  for (const item of sources) {
+    node(
+      $("watchStatus"),
+      "p",
+      item.url + " · " + (item.filter || "all roles"),
+    );
+    if (sources.length > 1)
+      node($("watchStatus"), "button", "Forget this board", "link").onclick =
+        () => run(() => watchBoards(sources.filter((s) => s.url !== item.url)));
+  }
   if (discovery?.error)
     node(
       $("results"),
@@ -318,12 +523,12 @@ async function showResults() {
       "error",
     );
   if (!discovery?.results) return;
-  node($("results"), "p", discovery.count + " matches · up to 50 shown");
+  node($("results"), "p", discovery.count + " matches · up to 50 per board");
   for (const j of discovery.results) {
     const b = node(
       $("results"),
       "button",
-      [j.role, j.location].filter(Boolean).join(" · "),
+      [j.role, j.location, boardLink(j.url)?.board].filter(Boolean).join(" · "),
       "secondary",
     );
     b.onclick = () => run(() => readPosting(j.url));
@@ -333,14 +538,22 @@ click("watch", async () => {
   const ref = boardLink($("url").value);
   if (!ref) throw Error("Paste a Greenhouse or Lever URL.");
   const url = jobUrl({ ...ref, id: "" }).replace(/\/jobs\/$|\/$/, "");
+  const { watch } = await chrome.storage.local.get("watch");
+  const sources = (watch?.sources || (watch ? [watch] : [])).filter(
+    (s) => s.url !== url,
+  );
+  if (sources.length >= 5) throw Error("Forget a board before adding another.");
+  await watchBoards([...sources, { url, filter: $("filter").value.trim() }]);
+});
+async function watchBoards(sources) {
   await chrome.storage.local.set({
-    watch: { url, id: crypto.randomUUID(), filter: $("filter").value.trim() },
+    watch: { sources, id: crypto.randomUUID() },
     discovery: null,
   });
   await chrome.alarms.create("board", { periodInMinutes: 60 });
   await monitor();
   await showResults();
-});
+}
 click("stopWatch", async () => {
   await chrome.alarms.clear("board");
   await chrome.storage.local.remove(["watch", "discovery"]);
@@ -408,14 +621,28 @@ function display(job) {
 }
 async function refreshQueue(id) {
   display(null);
+  $("nextJob").hidden = true;
   const list = await send("list");
   const jobs = $("jobs");
   jobs.replaceChildren();
   node(jobs, "option", "Select a job").value = "";
   for (const j of list.jobs)
     node(jobs, "option", j.state + " · " + j.label).value = j.id;
-  jobs.value = id || list.active || "";
+  jobs.value =
+    id ||
+    list.active ||
+    list.jobs.find((j) => j.state === "Awaiting receipt")?.id ||
+    "";
   if (jobs.value) display(await send("choose", { application: jobs.value }));
+  const ready = list.jobs.filter(
+    (j) =>
+      ["Saved", "Preparing"].includes(j.state) &&
+      j.id !== jobs.value &&
+      boardLink(j.url)?.id,
+  );
+  $("nextJob").hidden = !ready.length;
+  $("nextJob").textContent = "Next ready job · " + ready.length + " available";
+  $("nextJob").onclick = () => run(() => refreshQueue(ready[0].id));
 }
 click("reload", () => refreshQueue());
 $("jobs").onchange = () => run(() => refreshQueue($("jobs").value));
@@ -471,7 +698,9 @@ async function progress(action, confirmed = false) {
 click("pause", () => progress(active.state === "Paused" ? "resume" : "pause"));
 click("selectAll", () => {
   $("fields")
-    .querySelectorAll("input[type=checkbox]:not(:disabled)")
+    .querySelectorAll(
+      "input[type=checkbox]:not(:disabled):not([data-individual])",
+    )
     .forEach((el) => (el.checked = true));
   count();
 });

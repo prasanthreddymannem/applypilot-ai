@@ -69,6 +69,35 @@ export async function formEngine(command, payload = {}) {
     "current job title": "current title",
     "current title": "current title",
     "current position": "current title",
+    "street address": "street address",
+    "address line 1": "street address",
+    "address line 2": "address line 2",
+    "pin code": "postal code",
+    "postal / zip code": "postal code",
+    university: "school",
+    college: "school",
+    school: "school",
+    "college or university": "school",
+    "school name": "school",
+    "name of university": "school",
+    degree: "degree",
+    "degree earned": "degree",
+    skills: "skills",
+    "technical skills": "skills",
+    "list your skills": "skills",
+    "notice period": "notice period",
+    "current notice period": "notice period",
+    "what is your notice period?": "notice period",
+    "how long is your notice period?": "notice period",
+    "expected salary": "expected salary",
+    "salary expectations": "expected salary",
+    "what are your salary expectations?": "expected salary",
+    "work authorization": "work authorization",
+    "work authorisation": "work authorization",
+    "work authorization status": "work authorization",
+    "willing to relocate": "relocation",
+    "are you willing to relocate?": "relocation",
+    "are you open to relocation?": "relocation",
     "preferred work mode": "work mode",
     "work mode": "work mode",
     "work preference": "work mode",
@@ -81,6 +110,8 @@ export async function formEngine(command, payload = {}) {
     email: "email",
     tel: "phone",
     "address-level2": "city",
+    "address-line1": "street address",
+    "address-line2": "address line 2",
     "country-name": "country",
     "postal-code": "postal code",
   };
@@ -170,6 +201,22 @@ export async function formEngine(command, payload = {}) {
     if (!visible(el) || controls.some((n) => !visible(n)))
       reason = "Hidden or unavailable";
     else if (
+      !(
+        ["work authorization", "expected salary"].includes(field) &&
+        labels.length &&
+        labels.every((l) => names[normalize(l)] === field) &&
+        !sensitive.test(
+          [legend, placeholder, el.name, el.id, auto]
+            .join(" ")
+            .replace(/_/g, " ")
+            .replace(
+              field === "expected salary"
+                ? /\b(expected salary|salary expectations|salary)\b/gi
+                : /\bwork authori[sz]ation\b/gi,
+              "",
+            ),
+        )
+      ) &&
       sensitive.test(
         [label, ...labels, el.name, el.id, legend, placeholder, auto]
           .join(" ")

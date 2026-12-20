@@ -6,6 +6,10 @@ Proposed v1 for agreement · 19 December 2026 · GeeksforGeeks Build with Codex
 
 ### Approved extension-first increment after v0.1.0
 
+**Reusable profile (US1, US2, US4, US5).** Grant profile access separately. The applicant can import a resume, add missing details and approve changes using the same evidence history. Only verified, shared values are available for reuse. Preserve existing values and require individual selection for street addresses and personal terms. Never deduce eligibility, currency, seniority, degree ranking or willingness to relocate from other answers. Reuse a prior screening answer across jobs as a reviewed draft. Measure repeated input by reading back actual fields on separate controlled applications.
+
+**Continuity (US5).** Watch up to five public boards, retain successful results when another board fails, return to unresolved receipts after pairing and offer the next eligible job without submitting anything. Never persist application form contents in the discovery cache.
+
 For daily search (US5), an applicant can review a pasted alert without granting access to a logged-in portal. Preserve a specific job destination, strip tracking parameters and leave ambiguous fields for correction. Use one queue grant across jobs and panel reloads until it expires or is revoked. Keep owner approval, selected file sharing and final submission under candidate control.
 
 These scoped changes supersede earlier exclusions for navigation, files and monitoring in the source checkout. See [the workflow and limits](15-agent.md).

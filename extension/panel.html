@@ -28,13 +28,14 @@
         /></label>
         <button id="watch" class="secondary">Watch board hourly</button>
         <small
-          >One board per browser. Public results and your filter stay in this
-          Chrome profile, even while disconnected.</small
+          >Watch up to five boards. Reuse a link to update its filter. Public
+          results and your filters stay in this Chrome profile, even while
+          disconnected.</small
         >
         <div id="watchStatus"></div>
         <div class="top">
           <button class="link" id="refresh">Check now</button
-          ><button class="link" id="stopWatch">Forget board</button>
+          ><button class="link" id="stopWatch">Forget all boards</button>
         </div>
         <div id="results"></div>
         <p>LinkedIn, Naukri and other sites</p>
@@ -85,8 +86,9 @@
             >Open ApplyPilot</a
           >
           to import your resume or unlock the bank. Under Browser extension,
-          select Application queue for discovery and tracking or choose one
-          saved job. Create a code.
+          select Queue + candidate profile to manage reusable details,
+          Application queue for discovery and tracking or choose one saved job.
+          Create a code.
         </p>
         <label
           >Pairing code<input id="code" autocomplete="off" maxlength="32"
@@ -104,6 +106,39 @@
           <strong id="job"></strong
           ><button class="link" id="disconnect">Disconnect</button>
         </div>
+        <details id="profile" hidden class="card">
+          <summary>Candidate profile</summary>
+          <p>
+            Verified, shared evidence only. Private records stay in the bank.
+          </p>
+          <div class="top">
+            <button id="importResume" class="link">Import resume</button>
+            <button id="refreshProfile" class="link">Refresh profile</button>
+          </div>
+          <div id="career"></div>
+          <details id="newEvidence">
+            <summary>Add a missing skill, degree or role</summary>
+            <label>Type<select id="kind"><option>Skill</option><option>Education</option><option>Experience</option></select></label>
+            <label>Skill, degree or job title<input id="careerTitle" maxlength="120"></label>
+            <div id="careerDates" hidden>
+              <label>School or employer<input id="careerContext" maxlength="160"></label>
+              <label>Start<input id="careerStart" placeholder="YYYY or YYYY-MM"></label>
+              <label>End<input id="careerEnd" placeholder="YYYY, YYYY-MM or Present"></label>
+            </div>
+            <label>Supporting details (optional)<textarea id="careerDetails" maxlength="5000"></textarea></label>
+            <button id="addCareer">Verify and add shared evidence</button>
+          </details>
+          <label>Contact or preference<select id="detail"></select></label>
+          <label
+            >Reusable value<input
+              id="detailValue"
+              autocomplete="off"
+              maxlength="120"
+          /></label>
+          <small id="detailHint"></small>
+          <button id="saveDetail">Verify and save to shared bank</button>
+          <small id="savedDetail" role="status"></small>
+        </details>
         <section id="queue" hidden>
           <label>Application queue<select id="jobs"></select></label>
           <div class="top">
@@ -111,6 +146,7 @@
             ><button id="pause" class="link">Pause</button>
           </div>
           <div id="progress" role="status"></div>
+          <button id="nextJob" class="link" hidden>Next ready job</button>
           <details id="analysis">
             <summary>Job fit and evidence</summary>
             <div id="matches"></div>

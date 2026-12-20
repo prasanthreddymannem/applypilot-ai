@@ -12,6 +12,18 @@ Source checkout only. Use the local server and extension from the same checkout.
 6. Review field states and check the actual answers and attachment on the site. Resolve errors and review again after changes. Approve review and **submit personally on the website**. ApplyPilot never clicks Submit. Do not resubmit an uncertain attempt.
 7. Check the receipt for this job. Record it manually or opt into a two-minute check before approval. Automatic tracking requires the same page, a witnessed submit event on the reviewed form, disappearance of the form and a recognized confirmation heading. Keep the panel and tab open. This is a browser observation, not employer-side verification. Redirects, custom submit buttons, closed tabs and ambiguous outcomes may need manual reconciliation. Only reopen after verifying nothing was sent.
 
+## Complete a reusable profile
+
+Choose **Queue + candidate profile** in the workspace's Browser extension dialog. This is a separate grant. Existing application queue and single-job connections do not acquire profile privileges. Disconnect and pair once with this option to enable the profile.
+
+1. In the side panel expand **Candidate profile**. **Import resume** opens the same local review interface in a separate window. Approve the extracted evidence. Contacts default to private, so turn off Private only on contacts you want available for reuse. Close the window and refresh the profile.
+2. Review the roles, education, skills and reusable question titles. Add a missing skill, degree or role directly here. Use the bank for corrections to existing career entries, conflicting records and changes to privacy. Select a contact or preference to enter or change its value. A check mark indicates an existing shared value. Each save records candidate approval in the same evidence history.
+3. Scan the form. Use **Add to profile** beside a recognized missing contact or preference, then verify and save. The extension rescans the current page. Review selected fields again after a rescan. Native dropdowns require a unique matching option. Select street address, notice period, relocation, expected salary and work authorization individually. Bulk selection skips these. Check the units, pay period, currency and jurisdiction yourself. Specific sponsorship and legal eligibility declarations stay manual.
+4. For screening questions choose **Prepare answer**. Link evidence and opt into reuse to make an approved answer available as a future draft. A differently worded question can retrieve a related draft for review. It does not authorize a new claim.
+5. Use the site's Next button and scan the new step. Check the site after interruption. Progress is saved in application history, but a site's unsaved answers and selected files may disappear. Reopen the panel or re-pair after expiry. If there is no active job, the queue prioritizes an outstanding receipt for reconciliation. **Next ready job** selects another saved or preparing hosted job. It never submits or starts an upload.
+
+The extension keeps no second profile database. Verified shared contacts use the existing Contact record type and are excluded from screening evidence search. Profile updates are version checked and invalidate old previews. Profile grants allow the paired extension to add verified evidence, so approve only an extension you trust. Exports include these records and their history. There is no automatic cloud sync.
+
 ## Daily search from LinkedIn and Naukri
 
 Use the portal's own search or alerts in your usual browser profile. In **Discover jobs**, paste alert text you have permission to use and choose **Review pasted job**. Put a single HTTPS posting link on its own line, or add it during review. Example input follows.
@@ -29,12 +41,28 @@ Choose **Queue and analyze**. Use **Open job** to return in your normal Chrome p
 
 ## Boundaries
 
-- Discovery uses the Greenhouse boards API and Lever postings API without browser credentials. One watch per Chrome profile. Chrome alarms can be delayed by sleep. The badge shows matching results, including previously seen jobs. Up to 50 are listed. The filter, board and public results persist locally across disconnects. **Forget board** clears them. Browser requests disclose the requested board or posting and network address to that provider.
+- Discovery uses the Greenhouse boards API and Lever postings API without browser credentials. Watch up to five boards per Chrome profile. Watch the same board again to change its filter. Chrome alarms can be delayed by sleep. The badge shows matching results, including previously seen jobs, or a warning if a board fails. Up to 50 per board are listed. Filters, boards and public results persist locally across disconnects. **Forget all boards** clears them. Browser requests disclose the requested board or posting and network address to that provider.
 - The extension can read public jobs without pairing. The local workspace is required for matching, autofill, screening and tracking. Queue access covers saved jobs and progress. Locking or restarting requires pairing again. Queue state reuses application history in SQLite. No new database or background server is required.
 - Supported routes are hosted Greenhouse job IDs and standard jobs.lever.co posting IDs. Custom domains, embedded frames, account creation, login, verification and custom widgets can require manual work. LinkedIn, Naukri and Workday applications are manual. Query parameters are removed, so retain the original link yourself for query-based sites.
 - Keep the server on loopback. Public board adapters run in Chrome, and the worker handles workspace requests through the same backend used by the dashboard. A future hosted deployment would need authenticated HTTPS, account isolation, consent for remote storage and a reviewed extension distribution. No cloud endpoint or store release is enabled.
 
 ## Validation scope
+
+### Repeat-entry measurement
+
+Two controlled applications used a generated PDF (Python, past employment and a degree), a seeded current employer, verified contacts and five candidate-entered preferences or address details. The candidate added SQL in the panel and supplied a missing city on the first form. Each form used different labels for several fields. The automation read values back from each control and compared them with the expected candidate data.
+
+| Measured controls per application | First | Second |
+| --- | --- | --- |
+| Address, notice, salary, work authorization, employer, school, degree and skills | 96 text characters filled | 96 text characters filled |
+| Relocation dropdown | Yes | Yes |
+| Later step with city and country | Entered Delhi in the profile once, filled both controls | Reused Delhi and India |
+
+The second application required no retyping for these 11 controls. The equivalent manual values total 101 text characters and two dropdown choices. This is a count of populated values, not a measured reduction in clicks or time. The test still selected five details individually, reviewed the values, chose a file, handled a separate role-specific question, advanced steps and confirmed submission. Setup, resume review, name, email and screening drafts are excluded from the count. No live employer data was used.
+
+The browser test also opened the import window from the panel. The PDF itself was uploaded through the existing workspace importer. Separate backend checks cover profile permission, edits on the same record ID, invalid dates, conflicting entries, private data, stale updates and logout. A simulated failure of one of two watched boards left results from the successful board available. Five simultaneous live feeds and full browser restart recovery were not tested.
+
+For screening reuse, the test approved an evidence-linked incident response on a separate job. Both controlled applications retrieved that response for the same question, used it as a draft, approved it again and verified the text in the form. This test does not establish accuracy for arbitrary paraphrases.
 
 ### Daily workflow checks · 20 December 2026
 

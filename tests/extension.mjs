@@ -15,10 +15,11 @@ await writeFile(
   worker,
   (await readFile(worker, "utf8")).replace(":8765/", ":18767/"),
 );
-for (const name of ["manifest.json", "boards.js"]) {
+for (const name of ["manifest.json", "boards.js", "panel.js"]) {
   const path = join(ext, name);
   let source = (await readFile(path, "utf8"))
     .replaceAll("greenhouse.io", "greenhouse.test")
+    .replace(":8765/", ":18767/")
     .replaceAll("lever.co", "lever.test");
   if (name === "manifest.json") {
     const manifest = JSON.parse(source);
@@ -50,6 +51,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     c=TestClient(app,base_url=bank.ORIGIN+bank.API+"/",headers={"origin":bank.ORIGIN})
     auth=c.post("setup",json={"password":"test-workspace-only","code":app.state.setup})
     c.headers["x-pilot"]=auth.json()["csrf"]
+    story=add(c,dict(ENTRY,title="Describe an outage",details="I reverted the release."))
+    c.post("evidence/"+story+"/confirm",headers={"If-Match":"1"}).raise_for_status()
     for kind,title,context,end in [("Contact","Asha","First name",""),("Contact","India","Country",""),("Contact","Remote","Work mode",""),("Contact","asha@example.org","Email",""),("Experience","Engineer","Example Labs","Present")]:
         key=add(c,dict(ENTRY,kind=kind,title=title,context=context,end=end,start="2023-02" if end else ""))
         c.post("evidence/"+key+"/confirm",headers={"If-Match":"1"}).raise_for_status()
@@ -171,10 +174,15 @@ sys.stdout.buffer.write(buf.getvalue())`,
   await panel.locator("#preview").waitFor();
   await press("#fields button");
   await panel.locator("#response").waitFor();
-  await panel.fill("#response", "I reverted the release.");
+  await panel
+    .locator("#support .card")
+    .filter({ hasText: "I reverted the release." })
+    .locator("button")
+    .evaluate((el) => el.click());
+  await press("#remember");
   await press("#confirm");
   await press("#approve");
-  await panel.getByText("I reverted the release.", { exact: true }).waitFor();
+  await panel.locator("#fields").getByText("I reverted the release.", { exact: true }).waitFor();
   await panel
     .locator("#fields .card")
     .filter({ hasText: "Describe an outage" })
@@ -216,13 +224,44 @@ sys.stdout.buffer.write(buf.getvalue())`,
   // Separate owner consent. No data goes to a live ATS. All origins below
   // are reserved .test domains remapped in the temporary extension copy.
   await panel.click("#disconnect");
-  await ui.locator("select[name=job]").selectOption("queue");
+  await ui.locator("select[name=job]").selectOption("profile");
   await ui.getByText("Create pairing code").click();
   await ui.getByTestId("pair-code").waitFor();
   await panel.fill("#code", await ui.getByTestId("pair-code").innerText());
   await panel.click("#pair");
   await ui.getByText("Approve extension").click();
   await panel.waitForSelector("#jobs");
+  await panel.click("#profile summary");
+  const popup = browser.waitForEvent("page");
+  await panel.click("#importResume");
+  const importPage = await popup;
+  await importPage.locator("input[type=file]").waitFor({ state: "attached" });
+  await importPage.close();
+  const details = {
+    "street address": "12 Sample Lane",
+    "notice period": "30 days",
+    "expected salary": "INR 1200000 annual",
+    "work authorization": "India only",
+    relocation: "Yes",
+  };
+  for (const [name, value] of Object.entries(details)) {
+    await panel.selectOption("#detail", name);
+    await panel.fill("#detailValue", value);
+    await panel.click("#saveDetail");
+    await panel
+      .locator("#savedDetail")
+      .getByText("Verified and saved.")
+      .waitFor();
+  }
+  if (process.env.TEST_IMPORT)
+    await panel.getByText("Education · 1", { exact: true }).waitFor();
+  await panel.click("#newEvidence summary");
+  await panel.fill("#careerTitle", "SQL");
+  await panel.click("#addCareer");
+  await panel
+    .getByText("Skill · " + (process.env.TEST_IMPORT ? 2 : 1), { exact: true })
+    .waitFor();
+  await panel.click("#profile > summary");
 
   const leverId = "22222222-2222-4222-8222-222222222222";
   for (const gh of [true, false]) {
@@ -340,18 +379,150 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await press("#scan");
     await panel.getByText(/Complete the verification/).waitFor();
     await form.locator("input[type=password]").evaluate((e) => e.remove());
+    const step = [
+      ["Address line 1", details["street address"]],
+      [
+        gh ? "What is your notice period?" : "Current notice period",
+        details["notice period"],
+      ],
+      [
+        gh ? "Expected salary" : "What are your salary expectations?",
+        details["expected salary"],
+      ],
+      [
+        gh ? "Work authorization" : "Work authorisation",
+        details["work authorization"],
+      ],
+      [gh ? "Willing to relocate" : "Are you open to relocation?", "Yes"],
+      ["Current employer", "Example Labs"],
+      ...(process.env.TEST_IMPORT
+        ? [
+            [gh ? "College" : "Name of university", "Example University"],
+            ["Degree", "B.Tech"],
+            ["Technical skills", "Python, SQL"],
+          ]
+        : []),
+    ];
+    await form.evaluate(
+      (labels) => {
+        const group = document.createElement("fieldset");
+        group.id = "additional";
+        for (const [i, title] of labels.entries()) {
+          const el = document.createElement(i === 4 ? "select" : "input");
+          el.setAttribute("aria-label", title);
+          if (i === 4)
+            el.append(
+              new Option("Choose", ""),
+              new Option("Yes", "Yes"),
+              new Option("No", "No"),
+            );
+          group.append(el);
+        }
+        document.querySelector("form").append(group);
+      },
+      step.map(([title]) => title),
+    );
     await press("#scan");
     await panel.locator("#selectAll").waitFor();
     await press("#selectAll");
+    const personal = panel.locator("#fields input[data-individual]");
+    assert.equal(await personal.count(), 5);
+    assert.equal(
+      await panel.locator("#fields input[data-individual]:checked").count(),
+      0,
+    );
+    await personal.evaluateAll((items) =>
+      items.forEach((item) => item.click()),
+    );
     await press("#fill");
     await panel.getByText(/Review the form\./).waitFor();
     assert.equal(
       await form.inputValue(gh ? "#email" : "input[type=email]"),
       "asha@example.org",
     );
+    const actual = await form
+      .locator("#additional input,#additional select")
+      .evaluateAll((items) => items.map((el) => el.value));
+    assert.deepEqual(
+      actual,
+      step.map(([, value]) => value),
+    );
+    console.log(
+      gh ? "Greenhouse fixture" : "Lever fixture",
+      actual.length,
+      "additional controls verified including dropdown,",
+      actual.filter((_, i) => i !== 4).join("").length,
+      "text characters",
+    );
+    // A subsequent native step includes only a select and a previously missing contact.
+    await form.evaluate(() => {
+      const original = document.querySelector("form");
+      const first = document.createElement("div");
+      first.hidden = true;
+      first.id = "step1";
+      first.append(...original.childNodes);
+      original.append(first);
+      original.insertAdjacentHTML(
+        "beforeend",
+        '<label>City<input id="city"></label><label>Country of residence<select id="country"><option value="">Choose</option><option>India</option></select></label>',
+      );
+    });
+    await press("#scan");
+    await panel.locator("#preview").waitFor();
+    if (gh) {
+      await panel
+        .getByText("Add to profile", { exact: true })
+        .evaluate((el) => el.click());
+      await panel.waitForFunction(
+        () => document.querySelector("#detail").value === "city",
+      );
+      await panel
+        .locator("#detailValue")
+        .evaluate((el) => (el.value = "Delhi"));
+      await press("#saveDetail");
+      await panel.getByText("Delhi", { exact: true }).waitFor();
+    }
+    await press("#selectAll");
+    await press("#fill");
+    await panel.getByText(/Review the form\./).waitFor();
+    assert.equal(await form.inputValue("#city"), "Delhi");
+    assert.equal(await form.inputValue("#country"), "India");
+    await form.evaluate(() =>
+      document
+        .querySelector("form")
+        .insertAdjacentHTML(
+          "beforeend",
+          '<label>Describe an outage<textarea id="incident"></textarea></label>',
+        ),
+    );
+    await press("#scan");
+    const incident = panel
+      .locator("#fields .card")
+      .filter({ hasText: "Describe an outage" });
+    await incident.locator("button").evaluate((el) => el.click());
+    await panel
+      .getByText("Use as draft", { exact: true })
+      .evaluate((el) => el.click());
+    assert.equal(
+      await panel.inputValue("#response"),
+      "I reverted the release.",
+    );
+    await press("#confirm");
+    await press("#approve");
+    await incident.locator("input").evaluate((el) => el.click());
+    await press("#fill");
+    await panel.getByText(/Review the form\./).waitFor();
+    assert.equal(await form.inputValue("#incident"), "I reverted the release.");
+    console.log("Verified cross-job draft, approval and readback");
+    await form.evaluate(
+      () => (document.querySelector("#step1").hidden = false),
+    );
     await press("#reviewPage");
     await panel.getByText(/Resolve on the form/).waitFor();
-    await form.fill(question, "Synthetic answer");
+    await form.fill(
+      gh ? question : "textarea:not(#incident)",
+      "Synthetic answer",
+    );
     await panel.setInputFiles("#resume", {
       name: "sample.pdf",
       mimeType: "application/pdf",
@@ -367,7 +538,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
     );
     await press("#reviewPage");
     await panel.locator("#summary").waitFor();
-    await form.fill(question, "Updated synthetic answer");
+    await form.fill(
+      gh ? question : "textarea:not(#incident)",
+      "Updated synthetic answer",
+    );
     await press("#reviewed");
     await panel.getByText(/Form changed/).waitFor();
     assert.equal(await panel.locator("#pendingReceipt").isVisible(), false);

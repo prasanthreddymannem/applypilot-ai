@@ -31,7 +31,7 @@ async function inspectPage(href, file, action, reviewId) {
     return {
       error: "Complete the verification in your browser, then scan again.",
     };
-  const forms = [...document.forms].filter((f) =>
+  let forms = [...document.forms].filter((f) =>
     [...f.elements].some(
       (e) =>
         visible(e) &&
@@ -45,6 +45,19 @@ async function inspectPage(href, file, action, reviewId) {
           e.name === "name"),
     ),
   );
+  // Later steps may contain only labelled selects and text inputs.
+  if (!forms.length && document.forms.length === 1) {
+    const form = document.forms[0];
+    if (
+      [...form.elements].some(
+        (el) =>
+          visible(el) &&
+          ["select-one", "text", "radio"].includes(el.type) &&
+          (el.labels?.length || el.hasAttribute("aria-label")),
+      )
+    )
+      forms = [form];
+  }
   const label = (e) =>
     (
       e.getAttribute("aria-label") ||
@@ -276,9 +289,10 @@ async function page(tab, command, payload, documentId) {
 }
 async function handle(msg) {
   const storage = chrome.storage.session;
-  const { token, handle, label, scan, queue } = await storage.get(null);
+  const { token, handle, label, scan, queue, profile } =
+    await storage.get(null);
   if (msg.action === "state")
-    return { connected: !!token, pending: !!handle, label, queue };
+    return { connected: !!token, pending: !!handle, label, queue, profile };
   if (msg.action === "pair") {
     const data = await call("pair", { value: msg.code });
     await storage.set(data);
@@ -300,6 +314,12 @@ async function handle(msg) {
     return {};
   }
   if (!token) throw Error("Pair with your workspace first.");
+  if (msg.action === "profile") return call("profile", {}, token);
+  if (msg.action === "saveProfile") {
+    const result = await call("profile/save", msg.body, token);
+    await storage.remove("scan");
+    return result;
+  }
   if (msg.action === "list") return call("queue", {}, token);
   if (["choose", "capture", "progress"].includes(msg.action)) {
     await storage.remove("scan");
