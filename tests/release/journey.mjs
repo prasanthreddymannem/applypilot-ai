@@ -47,6 +47,8 @@ server.run()
   );
   for await (const line of createInterface({ input: server.stdout })) {
     if (line.startsWith("OPEN ")) {
+      // A new workspace can differ only by URL fragment. Force a fresh app boot.
+      await ui.goto("about:blank");
       await ui.goto(line.slice(5));
       return;
     }
@@ -97,6 +99,7 @@ async function application(company, question, reuse) {
   await command("Save and compare");
   await ui.getByText(/Local semantic search/).waitFor();
   await ui.getByText("Matched", { exact: true }).first().waitFor();
+  assert.equal(await ui.getByText("Matched", {exact:true}).count(),2);
   await command("Questions");
   await fill("Screening question", question);
   await command("Find evidence");

@@ -74,7 +74,12 @@ def parse(posting):
             elif re.search(r"\b(must|required|mandatory|minimum)\b",part,re.I):
                 level = "Required"
             pieces = re.split(r"\s*,\s*(?:and )?|\s+and\s+",part)
-            if not all(concepts(s) and canonical(s) in concepts(s) for s in pieces):
+            # A bare acronym beside a known tool is a separate skill, even
+            # outside the built-in vocabulary. Keep compound conditions intact.
+            if not concepts(part) or not all(
+                canonical(s) in concepts(s) or re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", s.strip(" ."))
+                for s in pieces
+            ):
                 pieces = [part]
             for piece in pieces:
                 requirements.append(dict(text=piece.strip(), source=raw.strip(), priority=level, category=category(piece)))

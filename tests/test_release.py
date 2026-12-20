@@ -7,6 +7,17 @@ import pytest
 from fastapi.testclient import TestClient
 from bank import API, ORIGIN, create_app
 from test_bank import ENTRY, CREDENTIALS, add, client_for
+from matching import evaluate, parse
+
+
+def test_mixed_vocabulary_list():
+    clauses = parse("Required: WCAG, JavaScript")["requirements"]
+    assert [r["text"] for r in clauses] == ["WCAG", "JavaScript"]
+    rows = [dict(ENTRY, title=name, kind="Skill", status="Verified", private=False,
+                 context="", end="", outcome="") for name in ("WCAG", "JavaScript")]
+    assert [m["status"] for m in evaluate(clauses, rows, semantic=False)["matches"]] == ["Matched", "Matched"]
+    for phrase in ("WCAG or JavaScript", "Python and 3 years of SQL"):
+        assert len(parse("Required: "+phrase)["requirements"]) == 1
 
 
 def test_unauthenticated_and_revoked(tmp_path):
