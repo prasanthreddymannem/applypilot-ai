@@ -23,6 +23,7 @@ const sections: Record<string, string> = {
   "tools & technologies": "Skill",
   "technical proficiencies": "Skill",
   toolbox: "Skill",
+  platforms: "Skill",
   education: "Education",
   "academic background": "Education",
   qualifications: "Education",
@@ -51,8 +52,10 @@ const rolePattern =
   /\b(engineer|analyst|developer|scientist|manager|designer|consultant|intern|architect|lead|specialist|director|administrator|technician)\b/i;
 
 const range =
-  /\b((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?)\s*(?:[-–—]|to)\s*((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?|Present|Current|Now)\b/i;
+  /\b((?:0[1-9]|1[0-2])\/\d{4}|(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?)\s*(?:[-–—]|to)\s*((?:0[1-9]|1[0-2])\/\d{4}|(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d\d(?:-\d\d)?|Present|Current|Now)\b/i;
 function normalize(value: string) {
+  if (/^(0[1-9]|1[0-2])\/\d{4}$/.test(value))
+    return value.slice(3) + "-" + value.slice(0, 2);
   if (/^(present|current|now)$/i.test(value)) return "Present";
   const [month, year] = value.split(/\s+/);
   return year
@@ -69,7 +72,13 @@ export function extract(lines: Line[], file: string) {
   let section = "Contact",
     last: Candidate | undefined;
   let precedingDate: Line | undefined;
-  const seen = new Set<string>();
+  const seen = new Map<string, Candidate>();
+  const action = /^(built|developed|created|designed|implemented|delivered|supported|managed|led|maintained|migrated|improved|reduced|worked|responsible|collaborated|deployed|automated|optimized|increased|integrated|achieved|awarded|received|responsibilities|achievements|technologies|stack|description|gpa|cgpa|grade|percentage)\b/i;
+  const degree = /^(?:b\.?\s?(?:tech|sc|e|a|com|ca)|m\.?\s?(?:tech|sc|e|a|ba|ca)|bachelor|master|ph\.?d|diploma)\b/i;
+  function append(item: Candidate, line: Line, value: string) {
+    item.excerpt += "\n" + line.text;
+    if (!item.details.split("\n").includes(value)) item.details += "\n" + value;
+  }
   for (const [index, line] of lines.entries()) {
     let text = line.text.trim();
     const heading = text.split(":")[0].toLowerCase().trim();
@@ -99,12 +108,16 @@ export function extract(lines: Line[], file: string) {
         start,
         end,
         details,
-      ]).toLowerCase();
+      ]).toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g," ");
       if (!title || seen.has(key)) {
-        last = undefined;
+        last = seen.get(key);
+        if (last && ["Experience","Education","Project"].includes(kind)) {
+          last.excerpt += "\n" + line.text;
+          if (!last.source.includes(line.where + " · line " + (index + 1)))
+            last.source += " · " + line.where + " · line " + (index + 1);
+        }
         return;
       }
-      seen.add(key);
       last = {
         kind,
         title,
@@ -117,6 +130,7 @@ export function extract(lines: Line[], file: string) {
         private: kind === "Contact",
       };
       results.push(last);
+      seen.set(key, last);
     }
     if (section === "Contact") {
       const tokens =
@@ -149,6 +163,29 @@ export function extract(lines: Line[], file: string) {
         add("Skill", skill.trim());
     } else if (section) {
       const standalone = text.match(range)?.[0] === text;
+      if (last && last.kind === section && !bullet && !standalone) {
+        const plain = text.replace(range, "").replace(/[|,\s–—-]+$/,"");
+        if (section === "Education" && !last.context &&
+            ((degree.test(last.title) && !degree.test(plain) && !action.test(plain)) ||
+             (!degree.test(last.title) && degree.test(plain)))) {
+          if (degree.test(plain)) {
+            last.context = last.title;
+            last.title = plain;
+          } else last.context = plain;
+          const interval = text.match(range);
+          if (interval && !last.start) {
+            last.start = normalize(interval[1]);
+            last.end = normalize(interval[2]);
+          }
+          append(last,line,text);
+          continue;
+        }
+        if (["Experience","Project","Education"].includes(section) &&
+            (action.test(text) || /^[a-z]/.test(text) && !rolePattern.test(text) && !text.match(range))) {
+          append(last,line,text);
+          continue;
+        }
+      }
       if (
         section === "Experience" &&
         standalone &&
@@ -182,12 +219,11 @@ export function extract(lines: Line[], file: string) {
         section !== "Achievement" &&
         (bullet || standalone)
       ) {
-        if (dates) {
+        if (dates && standalone && !last.start) {
           last.start = normalize(dates[1]);
           last.end = normalize(dates[2]);
         }
-        last.details += "\n" + text;
-        last.excerpt += "\n" + line.text;
+        append(last,line,text);
         continue;
       }
       const parts = text
@@ -219,5 +255,19 @@ export function extract(lines: Line[], file: string) {
       if (prefix && last) last.excerpt = prefix.text + "\n" + last.excerpt;
     }
   }
-  return results;
+  const grouped = new Map<string, Candidate>();
+  return results.filter(item => {
+    if (!["Experience","Education"].includes(item.kind) || !item.context || !item.start) return true;
+    const id = [item.kind,item.title,item.context,item.start,item.end].join("|").toLowerCase().replace(/\s+/g," ");
+    const prior = grouped.get(id);
+    if (!prior) { grouped.set(id,item); return true; }
+    if (prior.source.length + item.source.length > 496 ||
+        prior.excerpt.length + item.excerpt.length > 4998 ||
+        prior.details.length + item.details.length > 4998) return true;
+    prior.excerpt += "\n"+item.excerpt;
+    prior.source += " · "+item.source;
+    for (const detail of item.details.split("\n").slice(1))
+      if (!prior.details.split("\n").includes(detail)) prior.details += "\n"+detail;
+    return false;
+  });
 }

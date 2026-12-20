@@ -33,7 +33,9 @@ jobs:
           npm ci --ignore-scripts --no-audit
           npm audit signatures
       - name: Build and typecheck
-        run: npm run build
+        run: |
+          npm run build
+          node tests/grouping.mjs
       - name: Install and check Python wheels
         run: |
           python -m venv .venv

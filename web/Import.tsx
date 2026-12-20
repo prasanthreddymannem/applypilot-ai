@@ -13,6 +13,7 @@ function signature(r: Existing) {
   )
     .join("|")
     .toLowerCase()
+    .replace(/[–—]/g, "-")
     .trim()
     .replace(/\s+/g, " ");
 }
@@ -52,6 +53,7 @@ export function ImportResume({
   const [working, setWorking] = useState(false);
   const [id, setId] = useState("");
   const [active, setActive] = useState(0);
+  const [undoGroup, setUndoGroup] = useState<Item[]>();
   const current = items[active];
   const known = new Set(existing.map(signature));
   const matches = items.map((item) => known.has(signature(item)));
@@ -70,6 +72,7 @@ export function ImportResume({
     }
   }
   function review(data: Line[], name: string) {
+    setUndoGroup(undefined);
     if (!data.length) throw Error("Paste readable resume text.");
     if (data.length > 3000) throw Error("Use fewer than 3,000 lines.");
     setFile(name);
@@ -326,8 +329,26 @@ export function ImportResume({
               >
                 <div className="quote">
                   <small>{current.source}</small>
-                  <div>{current.excerpt}</div>
+                  <div style={{whiteSpace:"pre-wrap"}}>{current.excerpt}</div>
                 </div>
+                {active > 0 && items[active - 1].kind === current.kind &&
+                  ["Experience", "Education", "Project"].includes(current.kind) &&
+                  <button type="button" className="secondary" onClick={()=>{
+                    const prev = items[active-1];
+                    const merged = {...prev, selected:false, private:prev.private || current.private,
+                      details:prev.details+"\n"+current.details,
+                      excerpt:prev.excerpt+"\n"+current.excerpt,
+                      source:prev.source+" · "+current.source};
+                    if (merged.details.length>5000 || merged.excerpt.length>5000 || merged.source.length>500) {
+                      setError("Too long to combine safely. Keep separate entries.");return;
+                    }
+                    setUndoGroup(items);
+                    setItems([...items.slice(0,active-1), merged, ...items.slice(active+1)]);
+                    setActive(active-1);
+                  }}>Combine with previous · {items[active-1].title}</button>}
+                {undoGroup && <button type="button" className="plain" onClick={()=>{
+                  setItems(undoGroup); setUndoGroup(undefined);setActive(0);
+                }}>Restore list before merge (discards later edits)</button>}
                 {existing.some(
                   (r) =>
                     r.kind === current.kind &&
