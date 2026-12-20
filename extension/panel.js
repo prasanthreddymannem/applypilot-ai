@@ -1,4 +1,4 @@
-import { boardLink, postings, monitor, jobUrl } from "./boards.js";
+import { boardLink, postings, monitor, jobUrl, pastedJob } from "./boards.js";
 let active;
 const $ = (id) => document.getElementById(id);
 let preview, index, sources, limit;
@@ -55,15 +55,36 @@ async function state() {
   $("pendingReceipt").hidden = $("finish").hidden = true;
   if (!$("queue").hidden) await refreshQueue();
 }
+let approvalTimer;
+async function finishPairing() {
+  clearTimeout(approvalTimer);
+  await send("connect");
+  await state();
+}
+function awaitApproval(deadline) {
+  clearTimeout(approvalTimer);
+  approvalTimer = setTimeout(async () => {
+    if ($("pending").hidden) return;
+    try {
+      await finishPairing();
+    } catch (error) {
+      if (
+        error.message.startsWith("Pairing unavailable") &&
+        Date.now() < deadline
+      )
+        awaitApproval(deadline);
+      else message(error.message, true);
+    }
+  }, 3000);
+}
 click("pair", async () => {
+  clearTimeout(approvalTimer);
   await send("pair", { code: $("code").value.trim() });
   $("code").value = "";
   await state();
+  awaitApproval(Date.now() + 60000);
 });
-click("connect", async () => {
-  await send("connect");
-  await state();
-});
+click("connect", finishPairing);
 click("disconnect", async () => {
   try {
     await send("disconnect");
@@ -254,7 +275,24 @@ async function readPosting(url) {
   candidate(job);
 }
 click("capture", () => readPosting($("url").value));
-click("manual", () => candidate({ url: $("url").value }));
+click("current", async () => {
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+  });
+  const ref = boardLink(tab?.url || "");
+  if (!ref?.id)
+    throw Error(
+      "Click the extension icon on the hosted job page or paste its public link.",
+    );
+  await readPosting(jobUrl(ref));
+});
+click("manual", () => {
+  const text = $("pasted").value;
+  const job = pastedJob(text);
+  candidate(job);
+  $("pasted").value = "";
+});
 click("dismiss", () => {
   $("candidate").hidden = true;
 });
@@ -322,7 +360,7 @@ function display(job) {
   clearTimeout(receiptTimer);
   active = job;
   $("preview").hidden = $("summary").hidden = true;
-  $("received").checked = $("checked").checked = false;
+  $("received").checked = false;
   $("autoTrack").checked = false;
   $("resume").value = $("sentAnswers").value = $("sentResume").value = "";
   $("job").textContent = job?.label || "Application queue";
@@ -384,7 +422,9 @@ $("jobs").onchange = () => run(() => refreshQueue($("jobs").value));
 click("saveJob", async () => {
   if ($("queue").hidden)
     throw Error("Connect using the Application queue option first.");
-  const url = new URL($("source").value);
+  if (!$("source").value.trim())
+    throw Error("Add the job link to reopen this posting later.");
+  const url = new URL(pastedJob("", $("source").value).url);
   if (url.protocol !== "https:" || url.username || url.password)
     throw Error("Use a public HTTPS posting URL.");
   const ref = boardLink(url.href);
@@ -461,7 +501,6 @@ click("reviewPage", async () => {
   $("summaryTitle").textContent = active.label + " · " + data.site;
   $("summaryFields").replaceChildren();
   for (const field of data.fields) node($("summaryFields"), "p", field);
-  $("checked").checked = false;
   $("reviewed").disabled = !!data.missing.length;
   $("summary").hidden = false;
   if (data.missing.length)
@@ -471,8 +510,6 @@ click("reviewPage", async () => {
     );
 });
 click("reviewed", async () => {
-  if (!$("checked").checked)
-    throw Error("Review the actual application on the site first.");
   const auto = $("autoTrack").checked;
   const data = await send("reviewPage", {
     reviewId: JSON.parse(inspected).reviewId,

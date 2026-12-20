@@ -1,5 +1,27 @@
 import assert from "node:assert/strict";
-import { boardLink, monitor, postings } from "../extension/boards.js";
+import {
+  boardLink,
+  monitor,
+  postings,
+  pastedJob,
+} from "../extension/boards.js";
+
+const alert = pastedJob(
+  "Role: Backend Engineer\nCompany: Example\nhttps://www.naukri.com/job-listings-example-123?ref=test\nRequired: Python",
+);
+assert.equal(alert.url, "https://www.naukri.com/job-listings-example-123");
+assert.equal(alert.company, "Example");
+assert.equal(alert.role, "Backend Engineer");
+assert.equal(pastedJob("Unstructured job description").company, "");
+assert.equal(
+  pastedJob("Example Technologies\nSenior Data Analyst\nDelhi").role,
+  "Senior Data Analyst",
+);
+assert.equal(
+  pastedJob("QA Engineer\nSample Labs\nDelhi").company,
+  "Sample Labs",
+);
+assert.throws(() => pastedJob("", "https://www.linkedin.com/jobs/search/"));
 
 const url = "https://job-boards.greenhouse.io/sample";
 for (const link of [

@@ -36,6 +36,10 @@ async function inspectPage(href, file, action, reviewId) {
       (e) =>
         visible(e) &&
         (e.type === "email" ||
+          (e.type === "text" &&
+            e.id === "email" &&
+            f.querySelector("input[type=file]#resume") &&
+            f.querySelector("#first_name")) ||
           e.type === "file" ||
           e.tagName === "TEXTAREA" ||
           e.name === "name"),
@@ -98,8 +102,18 @@ async function inspectPage(href, file, action, reviewId) {
     const linked =
       [...e.labels].some(visible) &&
       ["resume", "resume-upload-input"].includes(e.id);
+    const wrapper = e.parentElement;
+    const button = wrapper?.querySelector(":scope > button[type=button]");
+    const styledResume =
+      e.id === "resume" &&
+      e.classList.contains("visually-hidden") &&
+      wrapper.querySelectorAll("input[type=file]").length === 1 &&
+      wrapper.querySelector("label[for=resume]") &&
+      button &&
+      visible(button) &&
+      button.innerText.trim() === "Attach";
     return (
-      (visible(e) || linked) &&
+      (visible(e) || linked || styledResume) &&
       /\b(resume|cv)\b|résumé/i.test(description) &&
       !/cover|additional|letter/i.test(description)
     );
@@ -271,9 +285,10 @@ async function handle(msg) {
     return { label: data.label };
   }
   if (msg.action === "connect") {
+    if (token) return { label, queue };
     const data = await call("token", { value: handle });
-    await storage.remove("handle");
     await storage.set(data);
+    await storage.remove("handle");
     return { label: data.label };
   }
   if (msg.action === "disconnect") {
@@ -296,6 +311,13 @@ async function handle(msg) {
     active: true,
     lastFocusedWindow: true,
   });
+  if (
+    tab?.url &&
+    /(^|\.)(linkedin|naukri)\.com$/i.test(new URL(tab.url).hostname)
+  )
+    throw Error(
+      "Use Discover jobs to paste an alert. Complete this portal’s form directly.",
+    );
   if (
     queue &&
     ["scan", "reviewPage", "attach", "receipt", "fill"].includes(msg.action)

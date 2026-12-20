@@ -6,6 +6,8 @@ Proposed v1 for agreement · 19 December 2026 · GeeksforGeeks Build with Codex
 
 ### Approved extension-first increment after v0.1.0
 
+For daily search (US5), an applicant can review a pasted alert without granting access to a logged-in portal. Preserve a specific job destination, strip tracking parameters and leave ambiguous fields for correction. Use one queue grant across jobs and panel reloads until it expires or is revoked. Keep owner approval, selected file sharing and final submission under candidate control.
+
 These scoped changes supersede earlier exclusions for navigation, files and monitoring in the source checkout. See [the workflow and limits](15-agent.md).
 
 - As an applicant I can review grouped roles and education, correct a grouping and retain the source. Protect employment dates from dates inside achievements. Keep promotions distinct.

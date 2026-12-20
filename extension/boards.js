@@ -140,6 +140,67 @@ export async function postings(source) {
   });
 }
 
+// Parse only text deliberately supplied to the panel. No portal DOM access.
+export function pastedJob(text, link = "") {
+  const lines = text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const links = lines.filter((s) => /^https:\/\/\S+$/i.test(s));
+  let url = link.trim() || (links.length === 1 ? links[0] : "");
+  if (url) {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password)
+      throw Error("Use a public HTTPS job link.");
+    if (
+      /^(?:www\.)?linkedin\.com$/.test(parsed.hostname) &&
+      parsed.pathname.startsWith("/jobs/")
+    ) {
+      const id =
+        parsed.pathname.match(/^\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/)?.[1] ||
+        parsed.searchParams.get("currentJobId");
+      if (!/^\d+$/.test(id || ""))
+        throw Error("Use the specific LinkedIn job link.");
+      url = "https://www.linkedin.com/jobs/view/" + id + "/";
+    } else url = parsed.origin + parsed.pathname;
+  }
+  const body = lines.filter((s) => !links.includes(s));
+  const company = body.find((s) =>
+    /^(company|employer|organization)\s*:/i.test(s),
+  );
+  const role = body.find((s) =>
+    /^(job title|role|position|title)\s*:/i.test(s),
+  );
+  const header = body[0]?.match(/^(.{2,100}?)\s+(?:at|@)\s+(.{2,100})$/i);
+  // Only suggest an adjacent company when the first two lines have a
+  // recognizable job title and an unambiguous employer name.
+  const pair = body.slice(0, 2);
+  const titles = pair.filter(
+    (line) =>
+      line.length <= 100 &&
+      /\b(engineer|developer|analyst|architect|designer|manager|consultant|scientist|specialist)\b/i.test(
+        line,
+      ),
+  );
+  const firms = pair.filter(
+    (line) =>
+      line.length <= 100 &&
+      /^[\p{L}\d &.'-]+$/u.test(line) &&
+      /\b(ltd|limited|llc|inc|labs|systems|technologies|solutions|services)\.?$/i.test(
+        line,
+      ),
+  );
+  const distinct =
+    titles.length === 1 && firms.length === 1 && titles[0] !== firms[0];
+  const value = (line) => line?.replace(/^[^:]+:\s*/, "");
+  return {
+    url,
+    company: value(company) || header?.[2] || (distinct ? firms[0] : ""),
+    role: value(role) || value(header?.[1]) || (distinct ? titles[0] : ""),
+    posting: body.join("\n"),
+  };
+}
+
 export async function monitor() {
   const { watch } = await chrome.storage.local.get("watch");
   if (!watch) return;

@@ -222,7 +222,6 @@ sys.stdout.buffer.write(buf.getvalue())`,
   await panel.fill("#code", await ui.getByTestId("pair-code").innerText());
   await panel.click("#pair");
   await ui.getByText("Approve extension").click();
-  await panel.click("#connect");
   await panel.waitForSelector("#jobs");
 
   const leverId = "22222222-2222-4222-8222-222222222222";
@@ -266,7 +265,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
         body:
           "<form onsubmit=\"event.preventDefault();window.sent=true;this.outerHTML='<h1>Application submitted</h1>'\"><label>First name<input></label><input type=email>" +
           (gh
-            ? '<label for="resume">Attach</label><input id="resume" style="width:1px;height:1px" type=file><label for="cover_letter">Attach</label><input type=file id=cover_letter>'
+            ? '<div><button type="button">Attach</button><label style="display:none" for="resume">Attach</label><input class="visually-hidden" id="resume" style="width:1px;height:1px" type=file></div><label for="cover_letter">Attach</label><input type=file id=cover_letter>'
             : '<label for="resume-upload-input">Resume/CV</label><input type=file name=resume id=resume-upload-input style="opacity:0">') +
           "<label>Why this role?<textarea required></textarea></label><button>Submit</button></form>",
       }),
@@ -278,6 +277,28 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel.fill("#filter", "Engineer Delhi");
     await panel.click("#watch");
     await panel.locator("#results button").first().waitFor();
+    if (gh) {
+      // Exercise the real Chrome alarm listener on an accelerated clock.
+      const alarm = await sw.evaluate(() => chrome.alarms.get("board"));
+      assert.equal(alarm.periodInMinutes, 60);
+      await sw.evaluate(async () => {
+        const original = globalThis.fetch;
+        globalThis.fetch = (input, options) => {
+          if (!String(input).startsWith("https://boards-api.greenhouse.test/"))
+            return original(input, options);
+          globalThis.fetch = original;
+          return Promise.resolve(new Response(null, { status: 429 }));
+        };
+        await chrome.alarms.create("board", {
+          when: Date.now() + 1200,
+          periodInMinutes: 60,
+        });
+      });
+      await panel.getByText(/Board returned 429/).waitFor({ timeout: 40000 });
+      await panel.click("#refresh");
+      await panel.locator("#results button").first().waitFor();
+      console.log("Chrome alarm fired, handled 429 and recovered on retry");
+    }
     await panel.click("#results button");
     await panel.locator("#description").waitFor();
     assert.match(await panel.inputValue("#description"), /Required:/);
@@ -287,13 +308,32 @@ sys.stdout.buffer.write(buf.getvalue())`,
       assert.match(await panel.locator("#matches").textContent(), /Matched/);
     await panel.click("#pause");
     await panel.locator("#progress").getByText("Paused").waitFor();
+    await panel.reload();
+    await panel.locator("#progress").getByText("Paused").waitFor();
     await panel.click("#pause");
     await panel.locator("#openForm").waitFor();
     const opening = browser.waitForEvent("page");
     await panel.click("#openForm");
     const form = await opening;
     await form.locator("textarea").waitFor();
+    if (gh)
+      await form.evaluate(() => {
+        document.querySelector("input").id = "first_name";
+        const email = document.querySelector("input[type=email]");
+        email.type = "text";
+        email.id = "email";
+        email.setAttribute("aria-label", "Email");
+        document.querySelector("textarea").outerHTML =
+          '<input aria-label="Why this role?" required id="answer">';
+      });
+    const question = gh ? "#answer" : "textarea";
     await form.bringToFront();
+    if (gh) {
+      await press("#current");
+      await panel.locator("#candidate").waitFor();
+      assert.equal(await panel.inputValue("#source"), url);
+      await press("#dismiss");
+    }
     await form.evaluate(() =>
       document.body.insertAdjacentHTML("afterbegin", "<input type=password>"),
     );
@@ -306,12 +346,12 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await press("#fill");
     await panel.getByText(/Review the form\./).waitFor();
     assert.equal(
-      await form.inputValue("input[type=email]"),
+      await form.inputValue(gh ? "#email" : "input[type=email]"),
       "asha@example.org",
     );
     await press("#reviewPage");
     await panel.getByText(/Resolve on the form/).waitFor();
-    await form.fill("textarea", "Synthetic answer");
+    await form.fill(question, "Synthetic answer");
     await panel.setInputFiles("#resume", {
       name: "sample.pdf",
       mimeType: "application/pdf",
@@ -327,8 +367,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
     );
     await press("#reviewPage");
     await panel.locator("#summary").waitFor();
-    await press("#checked");
-    await form.fill("textarea", "Updated synthetic answer");
+    await form.fill(question, "Updated synthetic answer");
     await press("#reviewed");
     await panel.getByText(/Form changed/).waitFor();
     assert.equal(await panel.locator("#pendingReceipt").isVisible(), false);
@@ -343,14 +382,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
         .locator("#summary")
         .screenshot({ path: "build/agent-review.png" });
     }
-    await press("#checked");
     if (gh) await press("#autoTrack");
     await press("#reviewed");
     await panel.locator("#pendingReceipt").waitFor();
     assert.equal(await form.evaluate(() => !!window.sent), false);
     await press("#record");
     await panel.getByText(/Confirm only/).waitFor();
-    await form.click("button");
+    await form.getByRole("button", { name: "Submit" }).click();
     if (!gh) {
       await press("#receipt");
       await panel.getByText(/Confirmation heading found/).waitFor();
@@ -365,6 +403,20 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel.click("#stopWatch");
   }
   assert.equal(await panel.locator("#jobs option").count(), 4);
+  await panel.fill(
+    "#pasted",
+    "Backend Engineer at Sample Labs\nhttps://www.linkedin.com/jobs/search/?currentJobId=12345&tracking=remove\nRequired: Python",
+  );
+  await panel.click("#manual");
+  assert.equal(
+    await panel.inputValue("#source"),
+    "https://www.linkedin.com/jobs/view/12345/",
+  );
+  assert.equal(await panel.inputValue("#company"), "Sample Labs");
+  await panel.click("#saveJob");
+  await panel.getByText(/Manual portal/).waitFor({ state: "attached" });
+  assert.equal(await panel.locator("#scan").isVisible(), false);
+  assert.equal(await panel.locator("#jobs option").count(), 5);
   console.log(
     "Two simulated ATS journeys passed including discovery, review, upload and user-confirmed tracking",
   );

@@ -17,6 +17,9 @@
             placeholder="Board or job link"
         /></label>
         <button id="capture">Read posting</button>
+        <button class="secondary" id="current">
+          Use open Greenhouse or Lever tab
+        </button>
         <label
           >Title and location keywords<input
             id="filter"
@@ -34,7 +37,7 @@
           ><button class="link" id="stopWatch">Forget board</button>
         </div>
         <div id="results"></div>
-        <p>Other sites</p>
+        <p>LinkedIn, Naukri and other sites</p>
         <div class="top">
           <a
             href="https://www.linkedin.com/jobs/"
@@ -45,7 +48,18 @@
             >Naukri</a
           >
         </div>
-        <button class="secondary" id="manual">Enter a posting manually</button>
+        <label
+          >Paste a job alert or posting you can share<textarea
+            id="pasted"
+            rows="4"
+            placeholder="Role at Company&#10;Job link&#10;Description and requirements"
+          ></textarea>
+        </label>
+        <small
+          >Include one job link or add it on review. Check the suggested details
+          before saving.</small
+        >
+        <button class="secondary" id="manual">Review pasted job</button>
       </details>
       <section id="candidate" class="card" hidden>
         <h1>Check this posting</h1>
@@ -79,10 +93,11 @@
         /></label>
         <button id="pair">Request pairing</button>
         <p id="pending" hidden>
-          Approve this ID in the workspace, then connect.
+          Approve this ID in the workspace. The panel checks for approval for
+          one minute.
         </p>
         <code id="identifier"></code>
-        <button id="connect" hidden>Finish connecting</button>
+        <button id="connect" hidden>Check approval now</button>
       </section>
       <section id="connected" hidden>
         <div class="top">
@@ -151,10 +166,10 @@
           <div id="summary" class="card" hidden>
             <strong id="summaryTitle"></strong>
             <div id="summaryFields"></div>
-            <label class="choice"
-              ><input type="checkbox" id="checked" />I checked the actual
-              values, answers and attachment on this site.</label
-            >
+            <p>
+              Check the actual values, answers and attachment on the site before
+              approving.
+            </p>
             <label class="choice"
               ><input type="checkbox" id="autoTrack" />Track automatically for 2
               minutes if this form reports a confirmed submission. Keep the
