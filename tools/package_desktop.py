@@ -1,6 +1,8 @@
 """Create starter archives from an explicit allowlist. Run after npm run build."""
 
 import platform
+import json
+import re
 import sys
 from hashlib import sha256
 from importlib.metadata import distribution
@@ -10,6 +12,26 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from start import ASSETS, check
+
+
+def resources(root):
+    # Keep local notes, backups and stale build outputs outside release packages.
+    yield from (
+        "extension/" + name for name in
+        ("detector.js", "manifest.json", "panel.css", "panel.html", "panel.js", "worker.js")
+    )
+    yield from ("parser/Dockerfile", "parser/parse.py", "migrations/env.py")
+    yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3))
+    yield from ("docs/" + name + ".md" for name in (
+        "01-understand", "02-design", "03-m0", "04-m1", "05-m2", "06-m3",
+        "07-m4", "08-extension", "09-desktop", "10-testing", "11-review",
+    ))
+    yield "dist/index.html"
+    html = (root / "dist/index.html").read_text(encoding="utf-8")
+    assets = re.findall(r'(?:src|href)="/(assets/index-[\w-]+\.(?:js|css))"', html)
+    if sorted(Path(a).suffix for a in assets) != [".css", ".js"]:
+        raise ValueError("Review changed frontend bundle layout before packaging")
+    yield from ("dist/" + asset for asset in assets)
 
 
 def files(archive):
@@ -28,17 +50,17 @@ def files(archive):
         "LICENSE",
     ):
         archive.write(ROOT / name, name)
-    for folder in ("dist", "extension", "migrations", "parser", "docs"):
-        for path in (ROOT / folder).rglob("*"):
-            if path.is_file() and (
-                path.suffix in (".js", ".html", ".css", ".json", ".py", ".md")
-                or path.name == "Dockerfile"
-            ):
-                archive.write(path, path.relative_to(ROOT))
+    for name in resources(ROOT):
+        archive.write(ROOT / name, name)
+    notices = ["MiniLM and tokenizer | Apache-2.0 | see LICENSE and docs/03-m0.md",
+               "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2"]
     for lib in ("react", "react-dom", "scheduler", "lucide-react"):
+        info = json.loads((ROOT / "node_modules" / lib / "package.json").read_bytes())
+        notices.append(f"{lib} {info['version']} | licenses/{lib}.txt | https://www.npmjs.com/package/{lib}")
         archive.write(
             ROOT / "node_modules" / lib / "LICENSE", "licenses/" + lib + ".txt"
         )
+    archive.writestr("licenses/assets.txt", "\n".join(notices) + "\n")
     for name, (_, digest) in ASSETS.items():
         path = next(
             p
@@ -105,8 +127,15 @@ def runtime(archive):
         "tqdm",
         "opentelemetry-api",
     ]
+    inventory = [
+        "CPython 3.12.9 | runtime/LICENSE.txt | https://www.python.org/downloads/release/python-3129/",
+        "Unmodified certifi and tqdm sources are included under runtime/certifi and runtime/tqdm.",
+        "Their MPL-2.0 terms are at https://www.mozilla.org/MPL/2.0/ and source archives at the links below.",
+        "Tokenizers uses Apache-2.0 (see root LICENSE).",
+    ]
     for name in deps:
         package = distribution(name)
+        notices = []
         for file in package.files or []:
             if (
                 ".." in file.parts
@@ -118,6 +147,13 @@ def runtime(archive):
             if not source.is_relative_to(ROOT / ".venv") or not source.is_file():
                 raise ValueError(f"Unexpected wheel entry {file}")
             archive.write(source, "runtime/" + file.as_posix())
+            if re.search("licen[sc]e|copying|notice", file.name, re.I):
+                notices.append("runtime/" + file.as_posix())
+        if not notices and name != "tokenizers":
+            raise ValueError(f"Review missing license for {name}")
+        inventory.append(f"{name} {package.version} | https://pypi.org/project/{name}/{package.version}/#files | "
+                         + (", ".join(notices) or "LICENSE"))
+    archive.writestr("licenses/runtime.txt", "\n".join(inventory) + "\n")
 
 
 if __name__ == "__main__":

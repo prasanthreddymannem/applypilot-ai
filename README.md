@@ -22,3 +22,5 @@ The workspace is in the data folder beside the launcher. A new folder starts a s
 ## Components
 
 The application uses the Apache 2.0 license. Third-party software keeps its own licensing terms. The [all-MiniLM-L6-v2 model](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) and tokenizer are Apache 2.0 assets. See LICENSE, packaged dependency notices and [model details](docs/03-m0.md).
+
+Read the [engineering review](docs/11-review.md) before distributing a build. Keep the licenses folder with each ZIP. Use a private, device-encrypted folder outside shared or synced directories. Marking evidence private or deleting it does not erase prior submission snapshots, manually copied text, migration backups or exports. Review those copies separately. A site can read filled fields before you submit.

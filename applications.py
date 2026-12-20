@@ -74,6 +74,13 @@ def applications(db):
     return {key:json.loads(raw) for key,raw in db.exec_driver_sql("SELECT id,payload FROM applications")}
 
 
+def application(db, key):
+    payload = db.exec_driver_sql(
+        "SELECT payload FROM applications WHERE id=?", (str(key),)
+    ).scalar_one_or_none()
+    return json.loads(payload) if payload is not None else None
+
+
 def evidence(db):
     rows = db.exec_driver_sql("SELECT id,payload FROM revisions WHERE (id,version) IN "
                               "(SELECT id,max(version) FROM revisions GROUP BY id)")
@@ -127,7 +134,7 @@ def install(app,engine,api):
     @app.get(path+"/{key}/matches")
     def match(key:UUID):
         with engine.connect() as db:
-            job=applications(db).get(str(key))
+            job = application(db, key)
             if not job:
                 raise HTTPException(404,"Application unavailable.")
             rows=evidence(db)
@@ -137,7 +144,7 @@ def install(app,engine,api):
     def update(key:UUID,body:Update,request:Request):
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
-            job=applications(db).get(str(key))
+            job = application(db, key)
             if not job or request.headers.get("if-match")!=str(len(job["events"])):
                 raise HTTPException(412,"Application changed. Refresh and review the latest entry.")
             if (body.stage=="Applied" and job["events"][-1]["stage"]!="Applied" or
@@ -159,7 +166,7 @@ def install(app,engine,api):
     def remove(key:UUID,request:Request):
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
-            job=applications(db).get(str(key))
+            job = application(db, key)
             if not job or request.headers.get("if-match")!=str(len(job["events"])):
                 raise HTTPException(412,"Refresh before deleting.")
             db.exec_driver_sql("DELETE FROM applications WHERE id=?",(str(key),))
