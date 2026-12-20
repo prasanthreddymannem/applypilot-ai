@@ -23,7 +23,7 @@ def resources(root):
     # Keep local notes, backups and stale build outputs outside release packages.
     yield from (
         "extension/" + name for name in
-        ("agent.js", "boards.js", "detector.js", "manifest.json", "panel.css", "panel.html", "panel.js", "worker.js")
+        ("agent.js", "tools.js", "prepare.js", "boards.js", "detector.js", "manifest.json", "panel.css", "panel.html", "panel.js", "worker.js")
     )
     yield from ("parser/Dockerfile", "parser/parse.py", "migrations/env.py")
     yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3))
@@ -56,6 +56,7 @@ def files(archive, target="Starter"):
         "matching.py",
         "screening.py",
         "pairing.py",
+        "planner.py",
         "run.py",
         "start.py",
         "requirements.txt",
@@ -209,7 +210,7 @@ def verify_preview(out):
             names = archive.namelist()
             expected = set(resources(ROOT)) | {
                 "bank.py", "applications.py", "matching.py", "screening.py",
-                "pairing.py", "run.py", "start.py", "Start ApplyPilot.cmd",
+                "pairing.py", "planner.py", "run.py", "start.py", "Start ApplyPilot.cmd",
                 "requirements.txt", "requirements-search.txt", "README.md", "LICENSE",
                 "licenses/assets.txt", "licenses/react.txt", "licenses/react-dom.txt",
                 "licenses/scheduler.txt", "licenses/vite.txt", "licenses/lucide-react.txt",

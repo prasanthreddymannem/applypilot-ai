@@ -1,13 +1,26 @@
 import { boardLink, jobUrl, postings } from "./boards.js";
+import { registry, route, afterObservation } from "./tools.js";
 
 // User commands are the only input to the planner. Never interpret posting text
 // or a site's instructions as a command, even on an approved origin.
 export function instruction(input, pending = null) {
-  const text = input
+  let text = input
     .trim()
     .toLowerCase()
     .replace(/[.!?]+$/, "")
     .replace(/\s+/g, " ");
+  text = text
+    .replace(/^(?:can|could|would) you (?:please )?|^please /, "")
+    .replace(
+      /^(?:i'm|i am) (?:looking|searching) for |^i(?:'d like| want| need) |^shortlist |^help me find /,
+      "find ",
+    )
+    .replace(/\b(?:vacancies|openings|positions)\b/g, "jobs")
+    .replace(/ (?:near|around|based in) /g, " in ")
+    .replace(
+      /^(?:find|show me) (.+?) (?:jobs|roles) (?:using|with) ([\w+#.]+) in (.+)$/,
+      "find $1 jobs in $3 with $2",
+    );
   if (
     [
       "answer",
@@ -43,6 +56,33 @@ export function instruction(input, pending = null) {
       role: pending,
       location: text.replace(/^in /, ""),
     };
+  const preferences = {};
+  const exclusions = text.match(
+    /[, ]+(?:but )?(?:exclude|skip|avoid|no|excluding) (senior|junior|internship|management)(?: roles| jobs)?$/,
+  );
+  if (exclusions) {
+    preferences.exclude = exclusions[1];
+    text = text.slice(0, exclusions.index);
+  }
+  const skill = text.match(/ (?:with|using|requiring) ([\w+#.]{1,30})$/);
+  if (skill) {
+    preferences.skill = skill[1];
+    text = text.slice(0, skill.index);
+  }
+  const mode = text.match(/^find (remote|hybrid|on-site) /);
+  if (mode) {
+    preferences.mode = mode[1];
+    text = text.replace(mode[0], "find ");
+  }
+  text = text.replace(/^find (.+?) in (.+)$/, (s, role, loc) =>
+    /\b(jobs|roles)\b/.test(role) ? s : "find " + role + " jobs in " + loc,
+  );
+  if (
+    mode?.[1] === "remote" &&
+    !text.includes(" in ") &&
+    / (jobs|roles)$/.test(text)
+  )
+    text += " in remote";
   const match = text.match(
     /^(?:please )?(?:find|look for|search for|show me)(?: me)? (?:relevant )?([\p{L}0-9.+# -]{2,60}?) (?:jobs|roles|positions|openings)(?: in ([\p{L} .'-]+?))?(?: and prepare (?:my |the )?applications?)?$/u,
   );
@@ -58,6 +98,7 @@ export function instruction(input, pending = null) {
     action: match[2] ? "find" : "location",
     role: match[1],
     location: match[2] || "",
+    ...preferences,
   };
 }
 
@@ -73,10 +114,36 @@ const words = (text) =>
 export function relevant(goal, item) {
   const title = words(item.role),
     city = words(item.location || "");
+  const excluded = {
+    senior: /\b(senior|sr|lead|staff|principal|director|manager)\b/,
+    junior: /\b(junior|jr|entry|graduate|intern)\b/,
+    internship: /\bintern(ship)?\b/,
+    management: /\b(manager|director|head)\b/,
+  };
+  if (excluded[goal.exclude]?.test(title.join(" "))) return false;
   return (
     words(goal.role).every((t) => title.includes(t)) &&
-    words(goal.location).every((t) => city.includes(t))
+    words(goal.location).every(
+      (t) => city.includes(t) || (t === "remote" && title.includes(t)),
+    )
   );
+}
+export function constraints(goal, job, fit) {
+  const body = [job.role, job.location, job.posting]
+    .join(" ")
+    .toLowerCase()
+    .replace(/on[ -]site/g, "onsite");
+  if (goal.skill && !words(body).includes(goal.skill)) return false;
+  if (
+    goal.mode &&
+    (!words(body).includes(goal.mode.replace("-", "")) ||
+      (goal.mode === "remote" &&
+        /\b(no remote|not remote|hybrid|onsite only|remote (?:is )?not)\b/.test(
+          body,
+        )))
+  )
+    return false;
+  return !fit.gaps?.length;
 }
 export function canonical(url) {
   const ref = boardLink(url || "");
@@ -129,28 +196,38 @@ export async function shortlist(goal, sources, tools) {
   }
   // Round robin avoids one prolific board taking every slot.
   const ranked = [];
-  let reads = 0;
-  while (reads < 3 && pool.some((group) => group.length)) {
+  let reads = 0,
+    excluded = 0;
+  while (reads < 6 && ranked.length < 3 && pool.some((group) => group.length)) {
     for (const group of pool) {
       const item = group.shift();
       const url = canonical(item?.url);
       if (!url || seen.has(url)) continue;
       seen.add(url);
-      await checkpoint("Reading candidate " + ++reads + " of up to 3.");
+      await checkpoint("Reading candidate " + ++reads + " of up to 6.");
       const [job] = await get(url);
       check();
       if (job && job.url === url && relevant(goal, job)) {
         const fit = await assess(job);
         check();
-        ranked.push({ url, job, fit });
+        if (constraints(goal, job, fit)) ranked.push({ url, job, fit });
+        else {
+          excluded++;
+          await checkpoint(
+            "Skipped a preference or documented experience mismatch.",
+          );
+        }
       }
-      if (reads === 3) break;
+      if (reads === 6 || ranked.length === 3) break;
     }
   }
   ranked.sort(
-    (a, b) => b.fit.matched - a.fit.matched || a.fit.missing - b.fit.missing,
+    (a, b) =>
+      (a.fit.checks?.length || 0) - (b.fit.checks?.length || 0) ||
+      b.fit.matched - a.fit.matched ||
+      a.fit.missing - b.fit.missing,
   );
-  return { ranked, failures };
+  return { ranked, failures, excluded };
 }
 
 // One interactive task per browser profile. Only public lookup keys, phase and
@@ -171,6 +248,51 @@ export function mountAgent({
     enabled = false;
   const target = () => task?.urls?.[task.index];
   const matches = () => !!target() && target() === canonical(current()?.url);
+  let observation;
+  const invoke = registry({
+    discover: find,
+    track: () => send("list"),
+    profile: () => {
+      if ($("profile").hidden) throw Error("Pair with profile access first.");
+      $("profile").open = true;
+      $("profile").scrollIntoView();
+    },
+    ask: () => {
+      $("reply").textContent =
+        "Please clarify the role and city or ask me to inspect, prepare an answer or review. You handle sign-in and submission.";
+    },
+    observe: scan,
+    review,
+    screen: ({ index }) => {
+      if (
+        observation?.controls[index]?.field !== "question" ||
+        observation.values[index].value
+      )
+        throw Error("Scan again before choosing a question.");
+      return question(index, observation.controls[index], "");
+    },
+    navigate: async () => {
+      const ref = boardLink(target());
+      if (
+        !matches() ||
+        !ref?.id ||
+        !["Saved", "Preparing"].includes(current()?.state)
+      )
+        throw Error("Recheck the queue before opening a form.");
+      const tab = await chrome.tabs.create({ url: jobUrl(ref, true) });
+      if (!tab?.id) throw Error("Tab did not open.");
+      const destination = tab.pendingUrl || tab.url;
+      if (
+        destination &&
+        destination !== "about:blank" &&
+        canonical(destination) !== target()
+      )
+        return record(
+          "Unexpected destination. Check the tab manually.",
+          "browser",
+        );
+    },
+  });
   function render() {
     $("agent").hidden = !enabled || !$("editor").hidden;
     $("hold").hidden = !task || task.paused;
@@ -189,7 +311,15 @@ export function mountAgent({
       $("events").append(item);
     }
     $("reply").textContent = task
-      ? [task.role, task.location].filter(Boolean).join(" · ") +
+      ? [
+          task.role,
+          task.location,
+          task.mode,
+          task.skill,
+          task.exclude && "exclude " + task.exclude,
+        ]
+          .filter(Boolean)
+          .join(" · ") +
         " — " +
         task.message
       : "Try “Find platform engineer jobs in Delhi”. I can search, compare, open and inspect. You control sharing and submission.";
@@ -210,6 +340,13 @@ export function mountAgent({
   }
   async function present(job, fit) {
     check();
+    if (!constraints(task, job, fit)) {
+      $("candidate").hidden = true;
+      return record(
+        "The listing no longer meets the goal. Type next.",
+        "posting",
+      );
+    }
     candidate(job);
     const uncertain = fit.total - fit.matched - fit.related - fit.missing;
     const counts = fit.total
@@ -229,6 +366,9 @@ export function mountAgent({
         task.urls.length +
         ". " +
         counts +
+        (fit.checks?.length
+          ? " Review first: " + fit.checks.join(". ") + "."
+          : "") +
         " Check the posting below and choose Queue and analyze, or type next.",
       "posting",
     );
@@ -246,11 +386,11 @@ export function mountAgent({
       "Search watched boards → exclude queued jobs → compare evidence → review posting.",
       "search",
     );
-    const { ranked, failures } = await shortlist(
+    const { ranked, failures, excluded } = await shortlist(
       task,
       watch.sources || [watch],
       {
-        list: () => send("list"),
+        list: () => invoke("track"),
         assess: (body) => send("assess", { body }),
         check,
         checkpoint: (message) => record(message, "search"),
@@ -261,7 +401,9 @@ export function mountAgent({
       return record(
         failures
           ? "Some boards failed. No new match from available results. Retry later."
-          : "No new matching jobs. Try another role, location or board.",
+          : excluded
+            ? "No shortlist after preference and experience checks. Review the filters."
+            : "No new matching jobs. Try another role, location or board.",
         "search",
       );
     task.urls = ranked.map((x) => x.url);
@@ -281,9 +423,12 @@ export function mountAgent({
       task.index++;
       await record("Checking the next posting.", "posting");
     }
-    if (task.phase === "search") return find();
+    if (task.phase === "search") {
+      if (!["find", "continue", "retry"].includes(action)) return invoke("ask");
+      return invoke("discover");
+    }
     if (!target()) return record("Please give a location.", "location");
-    const { jobs } = await send("list");
+    const { jobs } = await invoke("track");
     check();
     const job = jobs.find((j) => canonical(j.url) === target());
     if (!job) {
@@ -327,7 +472,7 @@ export function mountAgent({
       canonical(tab?.url) === target() &&
       (ref.portal !== "lever" || /\/apply\/?$/.test(new URL(tab.url).pathname));
     if (
-      action === "open" ||
+      (!onForm && action === "open") ||
       (!onForm && task.phase === "queue" && action === "continue")
     ) {
       await record(
@@ -335,7 +480,7 @@ export function mountAgent({
         "browser",
       );
       check();
-      await chrome.tabs.create({ url: jobUrl(ref, true) });
+      await invoke("navigate");
       return;
     }
     if (!onForm)
@@ -343,12 +488,15 @@ export function mountAgent({
         "Return to this job and click the extension icon. Type open to open the form.",
         "browser",
       );
-    if (action === "review") return review();
+    if (action === "review") return invoke("review");
     await record("Checking this job’s page and field labels.", "browser");
     check();
-    const data = await scan();
+    const data = await invoke("observe");
     check();
-    if (action === "answer") {
+    observation = data;
+    const follow = action === "continue" ? afterObservation(data) : "ask";
+    if (follow === "review") return invoke("review");
+    if (action === "answer" || follow === "screen") {
       const i = data.controls.findIndex(
         (c, i) => c.field === "question" && !data.values[i].value,
       );
@@ -357,7 +505,7 @@ export function mountAgent({
           "No unanswered supported screening question found. Check the site.",
           "browser",
         );
-      await question(i, data.controls[i], "");
+      await invoke("screen", { index: i });
       await record(
         "Review the suggested evidence and draft. Confirm the answer in the editor.",
         "browser",
@@ -377,20 +525,50 @@ export function mountAgent({
       $("candidate").hidden = true;
       return render();
     }
-    if (cmd.action === "clarify" || (!task && !cmd.role)) {
-      $("reply").textContent =
-        "Try “Find backend engineer jobs in Bengaluru”, or use open, scan, answer, review, pause, resume, retry or next. I cannot submit.";
-      return;
+    if (cmd.action === "clarify") {
+      const tool = route(text);
+      cmd.action =
+        {
+          profile: "profile",
+          track: "track",
+          screen: "answer",
+          observe: "scan",
+          navigate: "open",
+          review: "review",
+        }[tool] || "clarify";
     }
+    if (
+      cmd.action === "clarify" ||
+      (!task && !cmd.role && !["track", "profile"].includes(cmd.action))
+    )
+      return invoke("ask");
     running = true;
     stopped = false;
     $("conversation").inert = true;
     document.querySelector("main").inert = true;
     try {
+      if (cmd.action === "track") {
+        const { jobs } = await invoke("track");
+        $("reply").textContent =
+          jobs.length +
+          " jobs · " +
+          jobs.filter((j) => j.state === "Awaiting receipt").length +
+          " awaiting confirmation · " +
+          jobs.filter((j) => j.state === "Applied").length +
+          " tracked as applied.";
+        $("queue").scrollIntoView();
+        return;
+      }
+      if (cmd.action === "profile") return await invoke("profile");
       if (cmd.role) {
+        const prior =
+          task?.phase === "location" && task.role === cmd.role ? task : {};
         task = {
           role: cmd.role,
           location: cmd.location,
+          mode: cmd.mode || prior.mode,
+          exclude: cmd.exclude || prior.exclude,
+          skill: cmd.skill || prior.skill,
           phase: "search",
           urls: [],
           index: 0,
@@ -414,7 +592,7 @@ export function mountAgent({
         const help = /verification|sign.in/i.test(error.message)
           ? "Complete the verification on the site yourself. Then continue."
           : "Could not verify this step. Check the board, pairing and current tab, then retry.";
-        await record(help);
+        if (task) await record(help);
         $("reply").textContent = help + " " + error.message;
       }
     } finally {
@@ -438,6 +616,52 @@ export function mountAgent({
     void command(text);
   };
   $("advance").onclick = () => command("continue");
+  $("suggest").onclick = async () => {
+    const input = $("instruction").value.trim();
+    const url = $("suggest").dataset.endpoint;
+    if (!enabled || !input || running || !url) return;
+    const state =
+      task?.phase === "receipt"
+        ? "uncertain receipt"
+        : task?.phase === "queue"
+          ? "saved"
+          : task?.phase === "browser"
+            ? "form"
+            : "idle";
+    if (
+      !confirm(
+        "Send only your typed instruction and the stage (“" +
+          state +
+          "”) to " +
+          url +
+          "? Do not include personal details. This only suggests a tool.",
+      )
+    )
+      return;
+    $("suggest").disabled = true;
+    try {
+      const proposal = await send("suggest", {
+        body: { instruction: input, state, endpoint: url },
+      });
+      const hints = {
+        discover: "Describe the role and location.",
+        navigate: "Type open for the selected job.",
+        observe: "Type scan.",
+        screen: "Type answer.",
+        profile: "Ask to see your profile.",
+        track: "Ask for your application queue.",
+        review: "Type review.",
+        ask: "Clarify the request or complete the manual step.",
+      };
+      $("reply").textContent = Object.hasOwn(hints, proposal.tool)
+        ? "Model suggestion · " + hints[proposal.tool]
+        : "No valid model suggestion. Use Send for local routing.";
+    } catch {
+      $("reply").textContent = "Model unavailable. Use Send for local routing.";
+    } finally {
+      $("suggest").disabled = false;
+    }
+  };
   $("hold").onclick = pause;
   return {
     async restore(connected) {

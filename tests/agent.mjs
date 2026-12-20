@@ -1,5 +1,98 @@
 import assert from "node:assert/strict";
 import { instruction, relevant, shortlist } from "../extension/agent.js";
+import { constraints } from "../extension/agent.js";
+import { registry, afterObservation } from "../extension/tools.js";
+import { preparePage } from "../extension/prepare.js";
+
+for (const stop of [true, false]) {
+  let reads = 0,
+    writes = 0;
+  const controls = [
+    "city",
+    "email",
+    "expected salary",
+    "question",
+    "work authorization",
+  ].map((field) => ({ field }));
+  await assert.rejects(
+    preparePage({
+      check() {
+        if (stop && reads) throw Error("Stopped");
+      },
+      notice() {},
+      async scan() {
+        reads++;
+        return {
+          controls,
+          reasons: ["", "Existing value"],
+          values: controls.map(() => ({ value: "sample" })),
+        };
+      },
+      async write(indices) {
+        writes++;
+        assert.deepEqual(indices, [0]);
+        return { results: ["Rejected"] };
+      },
+      attach: () => assert.fail("Unexpected resume disclosure"),
+      review: () => assert.fail("Unexpected review"),
+    }),
+    stop ? /Stopped/ : /changed or rejected/,
+  );
+  assert.equal(writes, stop ? 0 : 1);
+  assert.equal(reads, stop ? 1 : 2);
+}
+
+const flexible = instruction(
+  "Could you shortlist hybrid backend roles around Pune with Java, exclude senior roles?",
+);
+assert.deepEqual(flexible, {
+  action: "find",
+  role: "backend",
+  location: "pune",
+  mode: "hybrid",
+  skill: "java",
+  exclude: "senior",
+});
+assert.equal(
+  relevant(flexible, { role: "Senior Backend Engineer", location: "Pune" }),
+  false,
+);
+assert.equal(
+  constraints(flexible, { posting: "Hybrid JavaScript" }, {}),
+  false,
+);
+assert.equal(constraints(flexible, { posting: "Hybrid Java" }, {}), true);
+assert.equal(
+  constraints(flexible, { posting: "Hybrid Java" }, { gaps: ["experience"] }),
+  false,
+);
+const invoke = registry({ observe: () => true, fill: () => true });
+assert.ok(await invoke("observe"));
+for (const args of [
+  ["submit"],
+  ["constructor"],
+  ["observe", { url: "other" }],
+  ["fill", { indices: [0] }],
+  ["fill", { indices: [1] }, [0]],
+  ["fill", { indices: [-1] }, [-1]],
+]) {
+  await assert.rejects(invoke(...args));
+}
+assert.equal(
+  afterObservation({
+    controls: [{ field: "question" }],
+    values: [{ value: "" }],
+  }),
+  "screen",
+);
+assert.equal(
+  afterObservation({
+    controls: [{ field: "" }],
+    values: [{ value: "" }],
+    reasons: ["Existing value or ambiguous group"],
+  }),
+  "review",
+);
 
 const goal = instruction(
   "Find relevant backend engineering jobs in Bengaluru and prepare my applications.",

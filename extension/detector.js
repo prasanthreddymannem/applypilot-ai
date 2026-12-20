@@ -140,17 +140,19 @@ export async function formEngine(command, payload = {}) {
     if (
       !radio &&
       !labels.length &&
-      group?.matches("[role=group]") &&
+      group?.matches("[role=group],fieldset") &&
       group.querySelectorAll(
         "input,textarea,select,[role=textbox],[role=combobox]",
       ).length === 1 &&
       Object.hasOwn(names, normalize(legend))
     )
       labels.push(legend);
-    const description = (el.getAttribute("aria-describedby") || "")
-      .split(/\s+/)
-      .map((id) => document.getElementById(id)?.textContent || "")
-      .join(" ");
+    const description = [
+      el.getAttribute("aria-description"),
+      ...(el.getAttribute("aria-describedby") || "")
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent || ""),
+    ].join(" ");
     const placeholder = el.placeholder || "";
     const label = (labels.find(Boolean) || placeholder || el.name || el.type)
       .trim()
@@ -388,6 +390,8 @@ export async function formEngine(command, payload = {}) {
     return { undone };
   }
   if (command === "scan") {
+    if (payload.expectedUrl && location.href !== payload.expectedUrl)
+      return { error: "Page changed. Scan again." };
     const items = scan();
     const nonce = crypto.randomUUID();
     Object.assign(state, { items, nonce, url: location.href });

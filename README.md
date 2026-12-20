@@ -4,6 +4,8 @@
 
 **Keep the evidence behind your answers. Reuse it on your next application.**
 
+Using the current source checkout? [Prepare a selected application](docs/15-agent.md#prepare-a-selected-application) with your approved profile and an optional resume. This experimental workflow targets hosted Greenhouse and Lever forms. You handle verification, sensitive questions and submission. The original preview download predates this workflow.
+
 **Trying the latest source?** See the [Chrome application queue walkthrough](docs/15-agent.md) for resume grouping, public job discovery, selected attachments and confirmation tracking. These changes are outside the published v0.1.0 preview.
 
 In the paired Chrome panel, try [a goal-directed search](docs/15-agent.md#give-the-assistant-a-goal) such as “Find relevant backend engineering jobs in Bengaluru and prepare my applications.” The assistant searches boards you choose and prepares a shortlist for your review.

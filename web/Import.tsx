@@ -4,6 +4,32 @@ import { extract, type Candidate, type Line } from "./extract";
 import "./import.css";
 
 type Item = Candidate & { selected: boolean };
+function problem(item: Item) {
+  const { title, context, details, start, end, kind } = item;
+  const validDate = /^[1-9]\d{3}(-(0[1-9]|1[012]))?$/;
+  if (
+    !title.trim() ||
+    !details.trim() ||
+    (kind === "Experience" && !context.trim()) ||
+    title.length > 120 ||
+    context.length > 160 ||
+    details.length > 5000 ||
+    item.excerpt.length > 5000 ||
+    item.source.length > 500 ||
+    !item.excerpt.trim()
+  )
+    return "Check required fields and lengths. For a long excerpt, add a shorter line from the full text.";
+  if (
+    (start && !validDate.test(start)) ||
+    (end &&
+      (!start ||
+        (end !== "Present" && !validDate.test(end)) ||
+        end.slice(0, 4) < start.slice(0, 4) ||
+        (end.length === 7 && end < start)))
+  )
+    return "Check date order. Use YYYY, YYYY-MM or Present for an end date.";
+  return "";
+}
 type Existing = Omit<Candidate, "excerpt">;
 function signature(r: Existing) {
   return (
@@ -240,10 +266,83 @@ export function ImportResume({
           </div>
           <p>
             Check reading order and missing fields. Columns, images and unusual
-            layouts may lose text. Approve items individually, then import your
-            selection. Contacts start private. Clear Private only for values you
-            want available to autofill.
+            layouts may lose text. Review together or approve individually, then
+            import your selection. Contacts start private. Clear Private only
+            for values you want available to autofill.
           </p>
+          {items.some((_, i) => !matches[i]) && (
+            <details className="batch">
+              <summary>Review all new details together</summary>
+              <p>
+                Check these against your resume. Choose any entry to correct it
+                below. Existing records are skipped.
+              </p>
+              {items.map((item, i) =>
+                matches[i] ? null : (
+                  <article key={i}>
+                    <button
+                      className="plain"
+                      disabled={working}
+                      onClick={(e) => {
+                        setActive(i);
+                        e.currentTarget.closest("details")!.open = false;
+                      }}
+                    >
+                      {item.kind} · {item.title} · Edit
+                    </button>
+                    <div>
+                      {[item.context, item.start, item.end]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                    {item.details !== item.title && <p>{item.details}</p>}
+                    <small>{item.source}</small>
+                    {item.kind === "Contact" ? (
+                      <label>
+                        <input
+                          type="checkbox"
+                          disabled={working}
+                          checked={!item.private}
+                          onChange={() =>
+                            setItems(
+                              items.map((r, j) =>
+                                i === j
+                                  ? {
+                                      ...r,
+                                      private: !r.private,
+                                      selected: false,
+                                    }
+                                  : r,
+                              ),
+                            )
+                          }
+                        />
+                        Allow autofill for {item.context}
+                      </label>
+                    ) : (
+                      <small>
+                        {item.private ? " · Private" : " · Shared evidence"}
+                      </small>
+                    )}
+                    {problem(item) && <p role="alert">{problem(item)}</p>}
+                  </article>
+                ),
+              )}
+              <button
+                disabled={
+                  working || items.some((r, i) => !matches[i] && !!problem(r))
+                }
+                onClick={(e) => {
+                  setItems(
+                    items.map((r, i) => ({ ...r, selected: !matches[i] })),
+                  );
+                  e.currentTarget.closest("details")!.open = false;
+                }}
+              >
+                Approve all reviewed entries
+              </button>
+            </details>
+          )}
           <details>
             <summary>Full extracted text · add a missed item</summary>
             <div className="original">
@@ -286,38 +385,8 @@ export function ImportResume({
                 onSubmit={(e) => {
                   e.preventDefault();
                   setError("");
-                  if (!current.selected) {
-                    const { title, context, details, start, end, kind } =
-                      current;
-                    const validDate = /^[1-9]\d{3}(-(0[1-9]|1[012]))?$/;
-                    if (
-                      !title.trim() ||
-                      !details.trim() ||
-                      (kind === "Experience" && !context.trim()) ||
-                      title.length > 120 ||
-                      context.length > 160 ||
-                      details.length > 5000 ||
-                      current.excerpt.length > 5000
-                    ) {
-                      setError(
-                        "Check required fields and lengths. For a long excerpt, add a shorter line from the full text.",
-                      );
-                      return;
-                    }
-                    if (
-                      (start && !validDate.test(start)) ||
-                      (end &&
-                        (!start ||
-                          (end !== "Present" && !validDate.test(end)) ||
-                          end.slice(0, 4) < start.slice(0, 4) ||
-                          (end.length === 7 && end < start)))
-                    ) {
-                      setError(
-                        "Check date order. Use YYYY, YYYY-MM or Present for an end date.",
-                      );
-                      return;
-                    }
-                  }
+                  if (!current.selected && problem(current))
+                    return setError(problem(current));
                   update({ selected: !current.selected });
                   if (!current.selected) {
                     const next = items.findIndex(
@@ -329,26 +398,63 @@ export function ImportResume({
               >
                 <div className="quote">
                   <small>{current.source}</small>
-                  <div style={{whiteSpace:"pre-wrap"}}>{current.excerpt}</div>
+                  <div style={{ whiteSpace: "pre-wrap" }}>
+                    {current.excerpt}
+                  </div>
                 </div>
-                {active > 0 && items[active - 1].kind === current.kind &&
-                  ["Experience", "Education", "Project"].includes(current.kind) &&
-                  <button type="button" className="secondary" onClick={()=>{
-                    const prev = items[active-1];
-                    const merged = {...prev, selected:false, private:prev.private || current.private,
-                      details:prev.details+"\n"+current.details,
-                      excerpt:prev.excerpt+"\n"+current.excerpt,
-                      source:prev.source+" · "+current.source};
-                    if (merged.details.length>5000 || merged.excerpt.length>5000 || merged.source.length>500) {
-                      setError("Too long to combine safely. Keep separate entries.");return;
-                    }
-                    setUndoGroup(items);
-                    setItems([...items.slice(0,active-1), merged, ...items.slice(active+1)]);
-                    setActive(active-1);
-                  }}>Combine with previous · {items[active-1].title}</button>}
-                {undoGroup && <button type="button" className="plain" onClick={()=>{
-                  setItems(undoGroup); setUndoGroup(undefined);setActive(0);
-                }}>Restore list before merge (discards later edits)</button>}
+                {active > 0 &&
+                  items[active - 1].kind === current.kind &&
+                  ["Experience", "Education", "Project"].includes(
+                    current.kind,
+                  ) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        const prev = items[active - 1];
+                        const merged = {
+                          ...prev,
+                          selected: false,
+                          private: prev.private || current.private,
+                          details: prev.details + "\n" + current.details,
+                          excerpt: prev.excerpt + "\n" + current.excerpt,
+                          source: prev.source + " · " + current.source,
+                        };
+                        if (
+                          merged.details.length > 5000 ||
+                          merged.excerpt.length > 5000 ||
+                          merged.source.length > 500
+                        ) {
+                          setError(
+                            "Too long to combine safely. Keep separate entries.",
+                          );
+                          return;
+                        }
+                        setUndoGroup(items);
+                        setItems([
+                          ...items.slice(0, active - 1),
+                          merged,
+                          ...items.slice(active + 1),
+                        ]);
+                        setActive(active - 1);
+                      }}
+                    >
+                      Combine with previous · {items[active - 1].title}
+                    </button>
+                  )}
+                {undoGroup && (
+                  <button
+                    type="button"
+                    className="plain"
+                    onClick={() => {
+                      setItems(undoGroup);
+                      setUndoGroup(undefined);
+                      setActive(0);
+                    }}
+                  >
+                    Restore list before merge (discards later edits)
+                  </button>
+                )}
                 {existing.some(
                   (r) =>
                     r.kind === current.kind &&

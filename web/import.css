@@ -75,3 +75,20 @@ dialog.resume {
     max-height: 160px;
   }
 }
+.batch article {
+  padding: 12px 0;
+  border-top: 1px solid #d8e5e4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.batch article p {
+  margin: 6px 0;
+}
+.batch article small {
+  color: #536774;
+}
+.batch summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #086960;
+}

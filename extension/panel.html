@@ -7,6 +7,7 @@
   </head>
   <body>
     <header><b>↗</b> ApplyPilot <em>AI</em></header>
+    <button id="stopPrep" hidden>Stop preparing</button>
     <section id="agent" hidden>
       <div class="top">
         <strong>Application assistant</strong
@@ -26,6 +27,9 @@
             Continue
           </button>
         </div>
+        <button id="suggest" type="button" class="link" hidden>
+          Ask configured model for a next step
+        </button>
       </form>
       <small
         >Search up to five watched boards using the goal instead of saved
@@ -107,7 +111,23 @@
           >Check dates, location and requirements. Remove any personal details.
           Query strings and fragments are discarded.</small
         >
-        <button id="saveJob">Queue and analyze</button>
+        <section id="quick" hidden>
+          <label
+            >Optional resume for this employer<input
+              id="quickFile"
+              type="file"
+              accept=".pdf,.docx"
+          /></label>
+          <p id="destination"></p>
+          <small
+            >Prepare shares your verified name, email, phone, postal code, city,
+            state, country, public links, employer, title, education, skills and
+            any file chosen here. The site may upload immediately. Sensitive
+            answers and submission stay with you.</small
+          >
+          <button id="prepare">Save and prepare this application</button>
+        </section>
+        <button id="saveJob" class="secondary">Queue and analyze</button>
         <button class="secondary" id="dismiss">Discard</button>
       </section>
       <section id="setup">
@@ -209,7 +229,15 @@
             <summary>Activity</summary>
             <div id="activity"></div>
           </details>
-          <button id="openForm">Open application form</button>
+          <section id="savedQuick" hidden>
+            <small
+              >Share verified name, email, phone, postal code, city, state,
+              country, public links, employer, title, education and skills with
+              this job only.</small
+            >
+            <button id="prepareSaved">Prepare this application</button>
+          </section>
+          <button id="openForm" class="secondary">Open application form</button>
           <small
             >On the new tab, open ApplyPilot from the toolbar. Complete sign-in
             and verification yourself. Use Next on the site and rescan after

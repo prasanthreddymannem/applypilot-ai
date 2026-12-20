@@ -5,6 +5,10 @@
   "minimum_chrome_version": "116",
   "description": "Review verified career evidence and fill selected application fields from your local ApplyPilot workspace.",
   "permissions": ["activeTab", "scripting", "storage", "sidePanel", "alarms"],
+  "optional_host_permissions": [
+    "https://job-boards.greenhouse.io/*",
+    "https://jobs.lever.co/*"
+  ],
   "host_permissions": [
     "http://127.0.0.1/*",
     "https://boards-api.greenhouse.io/*",

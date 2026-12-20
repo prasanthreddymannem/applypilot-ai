@@ -99,7 +99,7 @@ from reportlab.pdfgen.canvas import Canvas
 import sys,io
 buf=io.BytesIO()
 pdf=Canvas(buf)
-for i,line in enumerate(["Skills","Python","Employment","Engineer | TCS | Jan 2020 - Dec 2022","Built billing reports","Improved accessibility","Education","B.Tech","Example University","2016 - 2020"]):
+for i,line in enumerate(["+1 202 555 0143","Skills","Python","Employment","Engineer | TCS | Jan 2020 - Dec 2022","Built billing reports","Improved accessibility","Education","B.Tech","Example University","2016 - 2020"]):
     pdf.drawString(50,730-25*i,line)
 pdf.save()
 sys.stdout.buffer.write(buf.getvalue())`,
@@ -113,11 +113,14 @@ sys.stdout.buffer.write(buf.getvalue())`,
       buffer: testResume,
     });
     await ui.getByText(/Full extracted text/).waitFor({ timeout: 30000 });
-    assert.equal(await ui.locator(".suggestions button").count(), 3);
-    for (let i = 0; i < 3; i++)
-      await ui.getByText("Approve item", { exact: true }).click();
-    await ui.getByText("Import approved (3)").click();
-    await ui.getByText(/Imported 3/).waitFor();
+    assert.equal(await ui.locator(".suggestions button").count(), 4);
+    await ui.getByText("Review all new details together").click();
+    const phone = ui.getByLabel("Allow autofill for Phone");
+    assert.equal(await phone.isChecked(), false);
+    await phone.check();
+    await ui.getByText("Approve all reviewed entries").click();
+    await ui.getByText("Import approved (4)").click();
+    await ui.getByText(/Imported 4/).waitFor();
   }
   await ui.getByRole("button", { name: "Applications", exact: true }).click();
   await ui.locator(".jobrow").first().click();
@@ -398,6 +401,33 @@ sys.stdout.buffer.write(buf.getvalue())`,
     const question = gh ? "#answer" : "textarea";
     await form.bringToFront();
     if (gh) {
+      const before = browser.pages().length;
+      await panel.evaluate(() => {
+        document.querySelector("#instruction").value =
+          "Take me to the application page";
+        document.querySelector("#ask").click();
+      });
+      await panel
+        .locator("#reply")
+        .getByText(/suggestions/)
+        .waitFor();
+      assert.equal(browser.pages().length, before);
+      await press("#selectAll");
+      await form.evaluate(() => {
+        const first = document.querySelector("#first_name");
+        first.replaceWith(first.cloneNode());
+      });
+      await press("#fill");
+      await panel
+        .locator("#message")
+        .getByText(/Refreshed suggestions/)
+        .waitFor();
+      assert.equal(await form.inputValue("#first_name"), "");
+      assert.equal(await form.inputValue("#email"), "asha@example.org");
+      assert.equal(await panel.locator("#fields input:checked").count(), 0);
+      console.log("Replanned after replacement without replaying writes");
+    }
+    if (gh) {
       await press("#current");
       await panel.locator("#candidate").waitFor();
       assert.equal(await panel.inputValue("#source"), url);
@@ -532,10 +562,12 @@ sys.stdout.buffer.write(buf.getvalue())`,
           '<label>Describe an outage<textarea id="incident"></textarea></label>',
         ),
     );
-    await panel.evaluate(() => {
-      document.querySelector("#instruction").value = "Help me answer";
-      document.querySelector("#ask").click();
-    });
+    if (gh) await press("#advance");
+    else
+      await panel.evaluate(() => {
+        document.querySelector("#instruction").value = "Help me answer";
+        document.querySelector("#ask").click();
+      });
     const incident = panel
       .locator("#fields .card")
       .filter({ hasText: "Describe an outage" });
@@ -648,6 +680,105 @@ sys.stdout.buffer.write(buf.getvalue())`,
   await panel.getByText(/Manual portal/).waitFor({ state: "attached" });
   assert.equal(await panel.locator("#scan").isVisible(), false);
   assert.equal(await panel.locator("#jobs option").count(), 5);
+  for (const gh of [true, false]) {
+    const link = gh
+      ? "https://job-boards.greenhouse.test/sample/jobs/244"
+      : "https://jobs.lever.test/sample/33333333-3333-4333-8333-333333333333";
+    await browser.route(
+      (url) => url.href.startsWith(link),
+      (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `
+      <form onsubmit="event.preventDefault();window.submitted=true">
+      <label>First name<input id="given"></label><label>Email<input type=email id="mail" onchange="if(!document.getElementById('late'))this.form.insertAdjacentHTML('beforeend','<label>City<input id=late></label>')"></label>
+      <label>Phone<input type=tel id="tel"></label>
+      <label>Current employer<input id="employer"></label>
+      <label>Postal code<input id="postal" required></label>
+      <label>Expected salary<input id="salary"></label>
+      <label>Work authorization<input id="legal"></label>
+      <label>Last name<input value="Existing" id="existing"></label>
+      <label>Resume<input type=file id="resume"></label>
+      <label>Why here?<textarea required></textarea></label>
+      <button>Submit</button></form>`,
+        }),
+    );
+    await panel.bringToFront();
+    await panel.evaluate(
+      () => (document.querySelector("#discover").open = true),
+    );
+    await panel.fill(
+      "#pasted",
+      "Backend Developer at Sample Labs\n" + link + "\nRequired: SQL",
+    );
+    await panel.click("#manual");
+    await panel.setInputFiles("#quickFile", {
+      name: "sample.pdf",
+      mimeType: "application/pdf",
+      buffer: testResume,
+    });
+    const opened = browser.waitForEvent("page", { timeout: 20000 });
+    await panel.click("#prepare");
+    const application = await opened;
+    await panel
+      .locator("#progress")
+      .filter({ hasText: /routine fields verified/ })
+      .waitFor({ timeout: 15000 })
+      .catch(async (e) => {
+        console.log(
+          application.url(),
+          await panel.locator("#message").textContent(),
+          await panel.locator("#progress").textContent(),
+        );
+        throw e;
+      });
+    assert.equal(await application.inputValue("#given"), "Asha");
+    assert.equal(await application.inputValue("#mail"), "asha@example.org");
+    if (process.env.TEST_IMPORT)
+      assert.equal(await application.inputValue("#tel"), "+1 202 555 0143");
+    assert.equal(await application.inputValue("#late"), "Delhi");
+    assert.equal(await application.inputValue("#employer"), "Example Labs");
+    assert.equal(await application.inputValue("#existing"), "Existing");
+    assert.equal(await application.inputValue("#salary"), "");
+    assert.equal(await application.inputValue("#legal"), "");
+    assert.equal(
+      await application.evaluate(
+        () => document.querySelector("#resume").files[0].name,
+      ),
+      "sample.pdf",
+    );
+    if (gh) {
+      await panel
+        .locator("#fields .card")
+        .filter({ hasText: "Postal code" })
+        .locator("button")
+        .evaluate((el) => el.click());
+      await panel.waitForFunction(
+        () => document.querySelector("#detail").value === "postal code",
+      );
+      await panel
+        .locator("#detailValue")
+        .evaluate((el) => (el.value = "110001"));
+      await press("#saveDetail");
+      await panel
+        .locator("#savedDetail")
+        .filter({ hasText: /verified on this application/ })
+        .waitFor();
+    }
+    assert.equal(await application.inputValue("#postal"), "110001");
+    assert.doesNotMatch(
+      await panel.locator("#progress").textContent(),
+      /Needs you: Postal code/,
+    );
+    assert.equal(await application.evaluate(() => !!window.submitted), false);
+    assert.equal(await panel.locator("#reviewed").isDisabled(), true);
+    console.log(
+      gh ? "Greenhouse" : "Lever",
+      await panel.locator("#progress").textContent(),
+      "postal code verified, no submit",
+    );
+    await application.close();
+  }
   console.log(
     "Two simulated ATS journeys passed including discovery, review, upload and user-confirmed tracking",
   );
@@ -702,6 +833,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
     assert.equal(result.results[0], "Filled");
   }
   console.log("10 controlled layouts passed");
+  await page.setContent(
+    '<fieldset><legend>City</legend><input></fieldset><input aria-label="Email" aria-description="Reference email">',
+  );
+  assert.deepEqual(
+    (await page.evaluate(formEngine, "scan")).controls.map((c) => c.field),
+    ["city", ""],
+  );
   await page.setContent(
     '<span id="who">First name</span><div role="group" aria-labelledby="who"><input></div><div role="group" aria-label="City"><input><input></div><span id="reason">Reference email</span><input type=email aria-describedby="reason">',
   );

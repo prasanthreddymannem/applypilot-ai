@@ -1,5 +1,10 @@
 import { boardLink, postings, monitor, jobUrl, pastedJob } from "./boards.js";
 import { mountAgent } from "./agent.js";
+import { registry } from "./tools.js";
+import { routine, preparePage, formUrl, routineFields } from "./prepare.js";
+let boundTab,
+  cancelled = false,
+  prepared = null;
 let active;
 const $ = (id) => document.getElementById(id);
 let preview, index, sources, limit;
@@ -16,7 +21,10 @@ function node(parent, tag, text, cls = "") {
   return el;
 }
 async function send(action, extra = {}) {
+  if (boundTab != null && cancelled)
+    throw Error("Stopped. Check any fields already shared.");
   const value = await chrome.runtime.sendMessage({
+    boundTab,
     action,
     preview,
     application: active?.id,
@@ -111,6 +119,10 @@ click("addCareer", async () => {
   message("Added verified evidence. Scan again for updated suggestions.");
 });
 function showDetail() {
+  if (requestedFill?.field !== $("detail").value) requestedFill = null;
+  $("saveDetail").textContent = requestedFill
+    ? "Verify, save and fill on this application"
+    : "Verify and save to shared bank";
   if (!profileData) return;
   const field = $("detail").value;
   const matches = profileData.contacts.filter((c) => c.field === field);
@@ -171,7 +183,7 @@ async function loadProfile(selected) {
     );
   showDetail();
 }
-let requestedField;
+let requestedField, requestedFill;
 $("profile").ontoggle = () => {
   if (!$("profile").open) return clearProfile();
   const field = requestedField;
@@ -206,7 +218,42 @@ click("saveDetail", async () => {
   $("preview").hidden = $("summary").hidden = true;
   await loadProfile(field);
   $("savedDetail").textContent = "Verified and saved.";
-  if (rescan) await scan();
+  const share =
+    requestedFill?.scope === prepared && requestedFill?.field === field;
+  requestedFill = null;
+  $("saveDetail").textContent = "Verify and save to shared bank";
+  if (
+    share &&
+    rescan &&
+    prepared?.job === active?.id &&
+    prepared &&
+    prepared.expires > Date.now()
+  ) {
+    boundTab = prepared.tab;
+    try {
+      const data = await scan();
+      const indices = routineFields(data, new Set()).filter(
+        (i) => data.controls[i].field === field,
+      );
+      if (indices.length === 1) {
+        const { results } = await interaction("fill", { indices }, indices);
+        if (results[indices[0]] !== "Filled")
+          throw Error("Saved. The form changed. Check the field manually.");
+        await scan();
+        const report = await reviewPage();
+        $("progress").textContent =
+          field +
+          " verified. " +
+          (report.missing.length
+            ? "Needs you: " + report.missing.join(", ")
+            : "Review the completed form.");
+        $("savedDetail").textContent =
+          "Saved and verified on this application.";
+      }
+    } finally {
+      boundTab = undefined;
+    }
+  } else if (rescan) await scan();
 });
 let approvalTimer;
 async function finishPairing() {
@@ -342,6 +389,10 @@ async function scan(work = {}) {
     ) {
       const edit = node(card, "button", "Add to profile", "link");
       edit.onclick = () => {
+        requestedFill =
+          prepared && routine.has(field.field)
+            ? { scope: prepared, field: field.field }
+            : null;
         if ($("profile").open) run(() => loadProfile(field.field));
         else {
           requestedField = field.field;
@@ -386,8 +437,15 @@ async function scan(work = {}) {
   return data;
 }
 click("scan", scan);
+const interaction = registry({
+  fill: ({ indices }) => send("fill", { indices }),
+});
 click("fill", async () => {
-  const { results } = await send("fill", { indices: choices() });
+  const { results } = await interaction(
+    "fill",
+    { indices: choices() },
+    choices(),
+  );
   for (const [i, status] of Object.entries(results))
     $("result-" + i).textContent = status;
   $("fields")
@@ -396,6 +454,19 @@ click("fill", async () => {
   $("fill").disabled = true;
   message("Review the form. Scan again for new fields.");
   const confirmed = Object.values(results).filter((x) => x === "Filled").length;
+  const selectedCount = choices().length;
+  if (active && confirmed !== selectedCount) {
+    // Refresh the preview once. Never replay a rejected write or preselect its replacement.
+    await scan();
+    const note =
+      confirmed +
+      " of " +
+      selectedCount +
+      " verified. Form changed or rejected a value. Refreshed suggestions. Review again.";
+    message(note, true);
+    await assistant.observe(note, "browser");
+    return;
+  }
   await assistant.observe(
     confirmed +
       " of " +
@@ -496,9 +567,17 @@ function candidate(row = {}) {
   $("company").value = row.company || "";
   $("role").value = row.role || "";
   $("source").value = row.url || "";
+  updateDestination();
   $("description").value = row.posting || "";
   $("candidate").scrollIntoView();
 }
+function updateDestination() {
+  $("quickFile").value = "";
+  const destination = formUrl($("source").value);
+  $("quick").hidden = !destination || $("queue").hidden;
+  $("destination").textContent = destination ? "Share with " + destination : "";
+}
+$("source").oninput = updateDestination;
 async function readPosting(url) {
   if (!boardLink(url)?.id)
     throw Error("Paste a specific job URL, or watch a board below.");
@@ -608,6 +687,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 showResults();
 
 function display(job) {
+  prepared = null;
   clearTimeout(receiptTimer);
   active = job;
   $("preview").hidden = $("summary").hidden = true;
@@ -620,6 +700,8 @@ function display(job) {
     : "Open Discover jobs to add a posting.";
   const ready = ["Preparing", "Saved"].includes(job?.state);
   const supported = !!boardLink(job?.url || "")?.id;
+  $("savedQuick").hidden = !ready || !supported;
+  $("prepareSaved").textContent = "Prepare for " + (job?.label || "this job");
   $("pause").hidden = !ready && job?.state !== "Paused";
   $("pause").textContent = ready ? "Pause" : "Resume";
   $("openForm").hidden = !ready || !job.url.startsWith("https://");
@@ -661,6 +743,8 @@ async function refreshQueue(id) {
   display(null);
   $("nextJob").hidden = true;
   const list = await send("list");
+  $("suggest").hidden = !list.planner;
+  $("suggest").dataset.endpoint = list.planner || "";
   const jobs = $("jobs");
   jobs.replaceChildren();
   node(jobs, "option", "Select a job").value = "";
@@ -684,7 +768,7 @@ async function refreshQueue(id) {
 }
 click("reload", () => refreshQueue());
 $("jobs").onchange = () => run(() => refreshQueue($("jobs").value));
-click("saveJob", async () => {
+async function saveJob() {
   if ($("queue").hidden)
     throw Error("Connect using the Application queue option first.");
   if (!$("source").value.trim())
@@ -717,7 +801,126 @@ click("saveJob", async () => {
     "Queued and analyzed. Continue to open the application form.",
     "queue",
   );
-});
+}
+click("saveJob", saveJob);
+$("stopPrep").onclick = () => {
+  cancelled = true;
+  message("Stopping after the current operation…");
+};
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function prepare(fromPosting) {
+  const destination = formUrl(fromPosting ? $("source").value : active?.url);
+  if (!destination) throw Error("Choose a hosted Greenhouse or Lever posting.");
+  const file = fromPosting ? $("quickFile").files[0] : null;
+  if (file) validateResume(file);
+  const access = { origins: [new URL(destination).origin + "/*"] };
+  if (!(await chrome.permissions.request(access)))
+    throw Error(
+      "Site access declined. You can still open and preview the form manually.",
+    );
+  if (fromPosting) await saveJob();
+  if (formUrl(active?.url) !== destination)
+    throw Error("Job changed. Recheck the destination.");
+  const job = active.id;
+  cancelled = false;
+  prepared = null;
+  $("stopPrep").hidden = false;
+  $("stopPrep").scrollIntoView();
+  const check = () => {
+    if (cancelled || job !== active?.id)
+      throw Error("Stopped. Check any fields already shared.");
+  };
+  try {
+    message("Opening the application…");
+    const [current] = await chrome.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+    });
+    check();
+    const tab =
+      current?.url?.split("#")[0] === destination.split("#")[0]
+        ? current
+        : await chrome.tabs.create({ url: destination });
+    boundTab = tab.id;
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      check();
+      const page = await chrome.tabs.get(tab.id);
+      if (
+        page.status === "complete" &&
+        page.url &&
+        page.url !== "about:blank"
+      ) {
+        if (formUrl(page.url) !== destination)
+          throw Error(
+            "Unexpected destination. Complete sign-in or verify the page yourself.",
+          );
+        ready = true;
+        break;
+      }
+      await wait(250);
+    }
+    if (!ready)
+      throw Error("Page still loading. Wait for it and choose Prepare again.");
+    const result = await preparePage({
+      scan: async () => {
+        for (let i = 0; ; i++) {
+          try {
+            return await scan();
+          } catch (error) {
+            // Chrome can still be swapping the initial frame after tabs.get
+            // reports complete. Retry observation only, never a write.
+            const loading = error.message.includes("is showing error page");
+            if (i >= 2 && loading)
+              throw Error(
+                "Chrome could not load this form. Check the page and retry from the saved job.",
+              );
+            if (
+              i >= 2 ||
+              (!loading && !error.message.includes("No supported form"))
+            )
+              throw error;
+            await wait(600);
+          }
+        }
+      },
+      write: (indices) => interaction("fill", { indices }, indices),
+      attach: file ? () => shareResume(file) : null,
+      review: reviewPage,
+      notice: message,
+      check,
+    });
+    check();
+    prepared = { job, tab: boundTab, expires: Date.now() + 120000 };
+    const { filled, remaining, report } = result;
+    const count = remaining.controls.filter((c) => c.field).length;
+    const note =
+      filled +
+      " routine fields verified. " +
+      (file ? "Check the file upload. " : "") +
+      (report.missing.length
+        ? "Needs you: " + report.missing.join(", ")
+        : "Check the completed form before submitting.");
+    $("progress").textContent = note;
+    message(note);
+    $("analysis").open = false;
+    $("preview").hidden = !count;
+    $(count ? "preview" : "summary").scrollIntoView();
+    await assistant.observe(
+      filled +
+        " routine fields verified. " +
+        report.missing.length +
+        " require attention.",
+      "browser",
+    );
+  } finally {
+    boundTab = undefined;
+    $("stopPrep").hidden = true;
+    $("quickFile").value = "";
+  }
+}
+click("prepare", () => prepare(true));
+click("prepareSaved", () => prepare(false));
 click("openForm", async () => {
   const ref = boardLink(active.url);
   await chrome.tabs.create({ url: ref?.id ? jobUrl(ref, true) : active.url });
@@ -756,10 +959,12 @@ click("selectAll", () => {
     .forEach((el) => (el.checked = true));
   count();
 });
-click("attach", async () => {
-  const f = $("resume").files[0];
+function validateResume(f) {
   if (!f?.size || f.size > 10485760 || !/\.(pdf|docx)$/i.test(f.name))
     throw Error("Choose a PDF or DOCX up to 10 MiB.");
+}
+async function shareResume(f) {
+  validateResume(f);
   const data = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result.split(",")[1]);
@@ -777,7 +982,8 @@ click("attach", async () => {
     "File selection verified. Check upload status on site before review.",
     "browser",
   );
-});
+}
+click("attach", () => shareResume($("resume").files[0]));
 let inspected, receiptTimer;
 async function reviewPage() {
   $("summary").hidden = true;
@@ -800,6 +1006,7 @@ async function reviewPage() {
       "Resolve on the form and review again: " + data.missing.join(", "),
       true,
     );
+  return data;
 }
 click("reviewPage", reviewPage);
 click("reviewed", async () => {

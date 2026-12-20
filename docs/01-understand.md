@@ -152,3 +152,9 @@ These are proposed pass conditions, not achieved results. Use synthetic or conse
 ## Deferred scope
 
 Bulk applications, automatic submission, job scraping, inbox synchronization, resume generation, coaching chat, hosted accounts and universal autofill are outside v1. Expand portal coverage one verified adapter at a time. Revisit the first portal after confirming where early users actually apply.
+
+## Prepare a selected application
+
+As a returning candidate I want to authorize routine details once per job. I can approve reviewed resume records together, explicitly enable contact reuse, and pick a resume for that employer. Preparation must check the destination, preserve existing answers, detect conditional controls, and stop on unexpected changes. Saving a missing routine detail from the form should fill it when the original authorization is still valid and offer it on subsequent approved applications. Profile data must survive restart while revoked access stays revoked. Sensitive decisions, uncertain answers and submission remain mine.
+
+As a job seeker I can narrow a search using supported preferences. Unsupported requests should lead to clarification. A model may suggest a tool only on explicit request and cannot authorize actions.

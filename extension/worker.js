@@ -328,6 +328,7 @@ async function handle(msg) {
   }
   if (msg.action === "list") return call("queue", {}, token);
   if (msg.action === "assess") return call("assess", msg.body, token);
+  if (msg.action === "suggest") return call("suggest", msg.body, token);
   if (["choose", "capture", "progress"].includes(msg.action)) {
     await storage.remove("scan");
     if (msg.action === "choose")
@@ -338,6 +339,8 @@ async function handle(msg) {
     active: true,
     lastFocusedWindow: true,
   });
+  if (msg.boundTab != null && (!queue || tab?.id !== msg.boundTab))
+    throw Error("You switched tabs. Return to the application to continue.");
   if (
     tab?.url &&
     /(^|\.)(linkedin|naukri)\.com$/i.test(new URL(tab.url).hostname)
@@ -345,6 +348,7 @@ async function handle(msg) {
     throw Error(
       "Use Discover jobs to paste an alert. Complete this portal’s form directly.",
     );
+  let inspectedDocument;
   if (
     queue &&
     ["scan", "reviewPage", "attach", "receipt", "fill"].includes(msg.action)
@@ -383,13 +387,19 @@ async function handle(msg) {
     });
     if (!read?.result || read.result.error)
       throw Error(read?.result?.error || "Page changed. Reopen the form.");
+    inspectedDocument = read.documentId;
     if (msg.action !== "receipt" && read.result.receipt)
       throw Error("Check for an existing submission before proceeding.");
     if (!["scan", "fill"].includes(msg.action))
       return { ...read.result, site: actual.portal };
   }
   if (msg.action === "scan") {
-    const { documentId, result } = await page(tab, "scan");
+    const { documentId, result } = await page(
+      tab,
+      "scan",
+      { expectedUrl: tab.url },
+      inspectedDocument,
+    );
     const { site, nonce, controls, reasons } = result;
     const data = await call(
       "previews",
