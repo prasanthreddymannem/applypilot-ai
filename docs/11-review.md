@@ -1,5 +1,7 @@
 # Engineering review and distribution decision
 
+For the final preview redistribution decision see [v0.1.0 packaging](12-release.md). The earlier embedded runtime described below is excluded.
+
 **Keep the preview designation.** The reviewed target is a single owner running on loopback on Windows ARM64. No production hosting, public portal certification or broad platform claim. This is a defensive engineering and distribution review of documented behavior, code paths, installed metadata and synthetic tests. It excludes penetration testing, vulnerability discovery, advisory scanning and legal sign-off. Prior measurements remain in [release evaluation](10-testing.md).
 
 ## Priority decisions

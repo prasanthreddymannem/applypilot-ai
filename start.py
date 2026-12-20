@@ -105,7 +105,8 @@ def main():
             print(
                 f"Starting with keyword search. Run setup again to retry local semantic search. {error}"
             )
-    sys.exit(subprocess.call([PYTHON, "run.py", "--open"]))
+    if "--setup-only" not in sys.argv:
+        sys.exit(subprocess.call([PYTHON, "run.py", "--open"]))
 
 
 if __name__ == "__main__":

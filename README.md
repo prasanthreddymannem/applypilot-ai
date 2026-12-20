@@ -28,16 +28,17 @@ In our [scripted comparison](docs/10-testing.md), reuse removed **90 characters 
 
 ## Get started
 
-The portable build was tested on a **Windows ARM64 laptop with 8 GB RAM**. Other operating systems and processor architectures remain unverified. Start with pasted resume text if you want to try the workflow without Docker.
-
 ### Choose an installation
 
-Check [GitHub Releases](https://github.com/prasanthreddymannem/applypilot-ai/releases) for packaged builds. If no suitable package is published, use the source instructions below. GitHub's **Download ZIP** contains source code.
+[Release notes](https://github.com/prasanthreddymannem/applypilot-ai/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/prasanthreddymannem/applypilot-ai/releases/download/v0.1.0/SHA256SUMS.txt) · [Verification and platform details](docs/12-release.md)
 
-| If you have | What to do |
+**First launch requires internet access.** Extract the entire ZIP into a new private, writable folder. On Windows, check **Settings → System → About → System type**. Choose x64 for Intel or AMD, ARM64 for an ARM-based PC. Double-click **Start ApplyPilot.cmd** and leave the window open. The Windows launchers fetch a checksum-verified copy of uv, set up Python 3.12 and install dependencies. No administrator installation of Python is required. Start with pasted resume text to skip Docker.
+
+| Package | How to use it |
 |---|---|
-| Windows ARM64 portable ZIP | Extract **ApplyPilot-Windows-ARM64.zip** into a private, writable folder. Double-click **Start ApplyPilot.cmd**. Python, the web interface and MiniLM are included. |
-| Starter ZIP | Install Python 3.12 and extract **ApplyPilot-Starter.zip**. On Windows double-click **Start ApplyPilot.cmd**. On macOS or Linux the intended command is `python3 start.py`. First launch downloads dependencies. The interface and model files are included. |
+| [Windows x64](https://github.com/prasanthreddymannem/applypilot-ai/releases/download/v0.1.0/ApplyPilot-Windows-x64.zip) | Intel or AMD Windows. Native x64 hardware was not tested. |
+| [Windows ARM64](https://github.com/prasanthreddymannem/applypilot-ai/releases/download/v0.1.0/ApplyPilot-Windows-ARM64.zip) | Tested on Windows ARM64 with 8 GB RAM. |
+| [Python Starter](https://github.com/prasanthreddymannem/applypilot-ai/releases/download/v0.1.0/ApplyPilot-Starter.zip) | Install Python 3.12 and extract **ApplyPilot-Starter.zip**. On Windows double-click **Start ApplyPilot.cmd**. On macOS or Linux the intended command is `python3 start.py`. First launch downloads dependencies. The interface and model files are included. |
 | Source checkout | Install Git, Python 3.12 and Node.js 24 with npm. Run the commands below with internet access for initial setup. |
 
 ~~~sh
@@ -101,7 +102,7 @@ The optional unpacked extension pairs with one saved application. Keep ApplyPilo
 
 MiniLM helps find relevant evidence even when a question uses different words. ApplyPilot can insert an exact excerpt or bring back approved wording for editing. It asks for clarification when evidence is insufficient. Users remain responsible for the final claim.
 
-We tested local generators with six answerable prompts and six that required an explicit unknown response. Qwen3 1.7B and 4B each handled only **four of six** unknown cases correctly. In a separate small-model check, a team saving became a personal claim. That distinction matters in an application. Generators remain experimental and neither ZIP includes one. [Model comparison and rubric](docs/07-m4.md) · [Engineering review](docs/11-review.md)
+We tested local generators with six answerable prompts and six that required an explicit unknown response. Qwen3 1.7B and 4B each handled only **four of six** unknown cases correctly. In a separate small-model check, a team saving became a personal claim. That distinction matters in an application. Generators remain experimental and the preview ZIPs exclude them. [Model comparison and rubric](docs/07-m4.md) · [Engineering review](docs/11-review.md)
 
 ## Measured results
 

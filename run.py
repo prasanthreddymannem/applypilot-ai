@@ -1,10 +1,21 @@
 import sys
+import sysconfig
 import webbrowser
 from pathlib import Path
 
 import uvicorn
 
 from bank import ORIGIN, create_app
+
+
+# Import before any worker or stdin reader threads start on Windows x64.
+if sysconfig.get_platform() == "win-amd64":
+    try:
+        import numpy  # noqa: F401
+        import onnxruntime  # noqa: F401
+        import tokenizers  # noqa: F401
+    except (ImportError, OSError):
+        pass  # Basic installations use keyword retrieval.
 
 
 class DesktopServer(uvicorn.Server):

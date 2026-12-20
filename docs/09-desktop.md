@@ -1,5 +1,7 @@
 # Desktop setup and integration checks
 
+For published v0.1.0 packages use [the preview instructions](12-release.md). The embedded ARM runtime below is a local experiment only.
+
 See [Start here](../README.md) for everyday use. The desktop launcher opens the browser after the server binds to loopback. For a first visit only, it passes the random setup code through a URL fragment. The web app removes the fragment as it starts. Authentication and the setup code check still run on the server. Direct visits can use the printed code.
 
 ## Changes to the journey

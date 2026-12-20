@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from start import ASSETS, check
 
+WINDOWS = {
+    "Windows-ARM64": ("aarch64", "8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404"),
+    "Windows-x64": ("x86_64", "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"),
+}
+
 
 def resources(root):
     # Keep local notes, backups and stale build outputs outside release packages.
@@ -24,7 +29,7 @@ def resources(root):
     yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3))
     yield from ("docs/" + name + ".md" for name in (
         "01-understand", "02-design", "03-m0", "04-m1", "05-m2", "06-m3",
-        "07-m4", "08-extension", "09-desktop", "10-testing", "11-review",
+        "07-m4", "08-extension", "09-desktop", "10-testing", "11-review", "12-release",
     ))
     yield from ("docs/images/" + name + ".png" for name in
                 ("bank", "fit", "import", "reuse", "extension"))
@@ -36,7 +41,14 @@ def resources(root):
     yield from ("dist/" + asset for asset in assets)
 
 
-def files(archive):
+def files(archive, target="Starter"):
+    launcher = "Start ApplyPilot.cmd"
+    if target in WINDOWS:
+        arch, digest = WINDOWS[target]
+        template = (ROOT / "tools/windows-bootstrap.cmd").read_text(encoding="ascii")
+        archive.writestr(launcher, template.replace("@ARCH@", arch).replace("@DIGEST@", digest).replace("\n", "\r\n"))
+    else:
+        archive.write(ROOT / launcher, launcher)
     for name in (
         "bank.py",
         "applications.py",
@@ -47,7 +59,6 @@ def files(archive):
         "start.py",
         "requirements.txt",
         "requirements-search.txt",
-        "Start ApplyPilot.cmd",
         "README.md",
         "LICENSE",
     ):
@@ -56,11 +67,11 @@ def files(archive):
         archive.write(ROOT / name, name)
     notices = ["MiniLM and tokenizer | Apache-2.0 | see LICENSE and docs/03-m0.md",
                "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2"]
-    for lib in ("react", "react-dom", "scheduler", "lucide-react"):
+    for lib in ("react", "react-dom", "scheduler", "lucide-react", "vite"):
         info = json.loads((ROOT / "node_modules" / lib / "package.json").read_bytes())
         notices.append(f"{lib} {info['version']} | licenses/{lib}.txt | https://www.npmjs.com/package/{lib}")
         archive.write(
-            ROOT / "node_modules" / lib / "LICENSE", "licenses/" + lib + ".txt"
+            ROOT / "node_modules" / lib / ("LICENSE.md" if lib == "vite" else "LICENSE"), "licenses/" + lib + ".txt"
         )
     archive.writestr("licenses/assets.txt", "\n".join(notices) + "\n")
     for name, (_, digest) in ASSETS.items():
@@ -158,19 +169,57 @@ def runtime(archive):
     archive.writestr("licenses/runtime.txt", "\n".join(inventory) + "\n")
 
 
+def verify_preview(out):
+    checksums = []
+    common = None
+    for target in ("Starter", *WINDOWS):
+        path = out / f"ApplyPilot-{target}.zip"
+        with ZipFile(path) as archive:
+            names = archive.namelist()
+            expected = set(resources(ROOT)) | {
+                "bank.py", "applications.py", "matching.py", "screening.py",
+                "pairing.py", "run.py", "start.py", "Start ApplyPilot.cmd",
+                "requirements.txt", "requirements-search.txt", "README.md", "LICENSE",
+                "licenses/assets.txt", "licenses/react.txt", "licenses/react-dom.txt",
+                "licenses/scheduler.txt", "licenses/vite.txt", "licenses/lucide-react.txt",
+                "models/mini.onnx", "models/tokenizer.json",
+            }
+            if set(names) != expected or len(names) != len(expected) or archive.testzip():
+                raise ValueError(f"Review archive contents: {path}")
+            digests = {n: sha256(archive.read(n)).hexdigest() for n in names}
+            for model, (_, digest) in ASSETS.items():
+                if digests["models/" + model] != digest:
+                    raise ValueError(model)
+            for n in names:
+                if n.startswith("licenses/") and len(archive.read(n)) < 100:
+                    raise ValueError(n)
+            cmd = archive.read("Start ApplyPilot.cmd").decode("ascii")
+            if target in WINDOWS and not all(v in cmd for v in WINDOWS[target]):
+                raise ValueError(target)
+            digests.pop("Start ApplyPilot.cmd")
+            if common is not None and common != digests:
+                raise ValueError("Inconsistent shared package contents")
+            common = digests
+        checksums.append(f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+    (out / "SHA256SUMS.txt").write_bytes("".join(checksums).encode("ascii"))
+
+
 if __name__ == "__main__":
-    out = ROOT / "build"
-    out.mkdir(exist_ok=True)
-    targets = ["Starter"]
-    if "--windows-arm64" in sys.argv:
+    preview = "--preview" in sys.argv
+    out = ROOT / ("build/v0.1.0" if preview else "build")
+    out.mkdir(exist_ok=True, parents=True)
+    targets = ["Starter", *WINDOWS] if preview else ["Starter"]
+    if not preview and "--windows-arm64" in sys.argv:
         targets.append("Windows-ARM64")
     for suffix in targets:
         dest = out / f"ApplyPilot-{suffix}.zip"
         with ZipFile(
             dest.with_suffix(".tmp"), "w", ZIP_DEFLATED, compresslevel=4
         ) as archive:
-            files(archive)
-            if suffix == "Windows-ARM64":
+            files(archive, suffix if preview else "Starter")
+            if not preview and suffix == "Windows-ARM64":
                 runtime(archive)
         dest.with_suffix(".tmp").replace(dest)
         print(dest.name, dest.stat().st_size, flush=True)
+    if preview:
+        verify_preview(out)
