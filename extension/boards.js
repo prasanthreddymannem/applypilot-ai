@@ -144,9 +144,16 @@ export async function postings(source) {
 export function pastedJob(text, link = "") {
   const lines = text
     .split(/\r?\n/)
-    .map((s) => s.trim())
+    .map((s) =>
+      s
+        .trim()
+        .replace(
+          /^(?:apply(?: now)?|job link|view job|job url)\s*:\s*(?=https:\/\/)/i,
+          "",
+        ),
+    )
     .filter(Boolean);
-  const links = lines.filter((s) => /^https:\/\/\S+$/i.test(s));
+  const links = [...new Set(lines.filter((s) => /^https:\/\/\S+$/i.test(s)))];
   let url = link.trim() || (links.length === 1 ? links[0] : "");
   if (url) {
     const parsed = new URL(url);
@@ -164,7 +171,10 @@ export function pastedJob(text, link = "") {
       url = "https://www.linkedin.com/jobs/view/" + id + "/";
     } else url = parsed.origin + parsed.pathname;
   }
-  const body = lines.filter((s) => !links.includes(s));
+  const body = lines.filter(
+    (s) =>
+      !links.includes(s) && !/^(?:daily |weekly )?job alert[s]?[:!]?$/i.test(s),
+  );
   const company = body.find((s) =>
     /^(company|employer|organization)\s*:/i.test(s),
   );
@@ -205,17 +215,26 @@ export async function monitor() {
   const { watch } = await chrome.storage.local.get("watch");
   if (!watch) return;
   const update = { checked: Date.now() };
-  try {
-    const list = await postings(watch.url);
-    const terms = watch.filter.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = list.filter((j) =>
-      terms.every((t) => (j.role + " " + j.location).toLowerCase().includes(t)),
-    );
-    update.results = hits.slice(0, 50);
-    update.count = hits.length;
-  } catch (e) {
-    update.error = e.message;
+  const sources = watch.sources || [watch];
+  const errors = [];
+  update.results = [];
+  update.count = 0;
+  for (const source of sources) {
+    try {
+      const list = await postings(source.url);
+      const terms = source.filter.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = list.filter((j) =>
+        terms.every((t) =>
+          (j.role + " " + j.location).toLowerCase().includes(t),
+        ),
+      );
+      update.results.push(...hits.slice(0, 50));
+      update.count += hits.length;
+    } catch (e) {
+      errors.push(source.url + " · " + e.message);
+    }
   }
+  if (errors.length) update.error = errors.join(" / ");
   if ((await chrome.storage.local.get("watch")).watch?.id === watch.id) {
     await chrome.storage.local.set({ discovery: update });
     await chrome.action.setBadgeText({
