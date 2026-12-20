@@ -46,3 +46,16 @@ The first Windows launcher trial failed because Get-FileHash was unavailable in 
 Under x64 emulation the first two browser runs stalled on native imports with a 15-second semantic wait. A 120-second retry also failed. Standalone inference succeeded. Moving the optional imports ahead of server and stdin reader threads on win-amd64 let the diagnostic run complete with the same model. This observation does not establish behavior on native x64 PCs.
 
 Private exports and old snapshots require separate protection. Check resume suggestions and answer attribution. No live portal write compatibility is claimed. See the [extension matrix](08-extension.md) and [evaluation](10-testing.md).
+
+## Post-publication verification
+
+GitHub prerelease v0.1.0 points to [40cfc31](https://github.com/prasanthreddymannem/applypilot-ai/commit/40cfc31dcab263965e919c57df629e663f00c083). All four draft asset digests matched before publishing. Anonymous requests verified the public prerelease flag, release page, all download links, tagged guide, release documentation, extension guide and issue tracker. Downloaded files matched local bytes and the three manifest entries.
+
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| ApplyPilot-Starter.zip | 18,254,722 | `b2ba520a7b76252010b49e56b48b488e8fd0c97b6de62de296a369e9d92ce29c` |
+| ApplyPilot-Windows-ARM64.zip | 18,255,337 | `bfbde321ee4cfb15dee2fffd63433030a8ba5e40cdecc60d84ba48f44940ccaa` |
+| ApplyPilot-Windows-x64.zip | 18,255,339 | `294f5d6ece32e1d20a8500147c4ecdf98b7548435636fdf2f8f6f2ef9022bbae` |
+| SHA256SUMS.txt | 277 | `f3d0cf0ddda5342a5c267b339ebd67669dce23723bba2682f685c434f2569f37` |
+
+All three ZIPs contained 52 expected entries each. The final x64 ZIP passed fresh setup and the original 15-second browser assertions under emulation after the startup change. Final ARM64 and Starter extractions passed the same browser workflow using the interpreters installed by their respective candidates. The launcher and dependency files were unchanged. This verification record was added to main after release. The tagged archives remain unchanged.
