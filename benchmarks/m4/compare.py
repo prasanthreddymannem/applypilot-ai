@@ -66,7 +66,7 @@ def request(port, route, data=None):
         return json.load(resp)
 
 
-def run(model):
+def run(model, benchmark=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -99,6 +99,8 @@ def run(model):
         else:
             raise RuntimeError(f"Server unavailable: {proc.poll()}")
         print(model, "load", round(time.monotonic() - start, 2), flush=True)
+        if benchmark:
+            return benchmark(port, proc)
         for i, (facts, question) in enumerate(CASES):
             prompt = (
                 "Answer as the applicant for a backend engineering role in one short sentence. "

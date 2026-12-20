@@ -23,6 +23,63 @@ def concepts(text):
     return {canonical(t) for t in TOKEN.findall(text)}
 
 
+def preparation_fit(role, requirements, records):
+    """Rank evidence gaps, never infer eligibility or years using a specific skill."""
+    verified = [r for r in records if r["status"] == "Verified" and not r["private"]]
+    months = set()
+    today = date.today()
+    now = today.year * 12 + today.month - 1
+
+    def index(value, upper=False):
+        return int(value[:4])*12 + (int(value[5:])-1 if len(value)==7 else 11 if upper else 0)
+
+    for r in verified:
+        if r["kind"] == "Experience" and r["start"] and r["end"]:
+            # Count each calendar month once. Round incomplete dates outwards so
+            # we only flag a shortage if even the upper bound is insufficient.
+            end = now if r["end"] == "Present" else min(now,index(r["end"],True))
+            months.update(range(index(r["start"]),end+1))
+    skills = {canonical(r["title"]) for r in verified if r["kind"]=="Skill"}
+    degrees = [r["title"] for r in verified if r["kind"]=="Education"]
+    matches = evaluate(requirements, records)["matches"]
+    statuses = [m["status"] for m in matches]
+    gaps = set()
+    checks = set()
+    if re.search(r"\b(senior|sr|staff|principal|lead|director|manager)\b",role,re.I):
+        if not any(r["kind"]=="Experience" and
+                   re.search(r"\b(senior|sr|staff|principal|lead|director|manager)\b",r["title"],re.I)
+                   for r in verified):
+            checks.add("Seniority needs review")
+    for req, match in zip(requirements, matches):
+        if req["priority"]=="Preferred":
+            continue
+        text = req["text"].lower()
+        required = req["priority"]=="Required"
+        minimum = re.search(r"\b(\d{1,2})\s*(?:\+|[-–]\s*\d{1,2})?\s*(?:years?|yrs?)\b",text)
+        if minimum and (required or "+" in text or "at least" in text) and not re.search(r"\b(or|up to|max|maximum|less than)\b",text):
+            if months and int(minimum[1])*12 > len(months):
+                gaps.add("Minimum exceeds documented employment")
+            else:
+                checks.add("Verify relevant years")
+        if required and req["category"]=="Qualification":
+            tests = [pattern for pattern in (r"bachelor|b\.?\s?tech|b\.?sc",r"master|m\.?\s?tech|m\.?sc",r"ph\.?d|doctorate") if re.search(pattern,text)]
+            if tests and not any(re.search(p,d,re.I) for p in tests for d in degrees):
+                checks.add("Required credential or equivalent unverified")
+            else:
+                checks.add("Verify credential and subject")
+        if required and req["category"]=="Eligibility":
+            checks.add("Eligibility requires confirmation")
+        if required and concepts(text)-skills and not re.search(r"\b(or|equivalent|such as)\b",text):
+            checks.add("Required technology unverified")
+        if required and match["status"]=="Missing":
+            checks.add("Required evidence missing")
+        if required and match["status"]=="Confirm" and req["category"]=="Skill":
+            checks.add("Required skill needs confirmation")
+    return dict(matched=statuses.count("Matched"), related=statuses.count("Related"),
+                missing=statuses.count("Missing"), total=len(statuses),
+                gaps=sorted(gaps), checks=sorted(checks))
+
+
 def category(text):
     for label, pattern in [
         ("Eligibility", r"visa|sponsor|authori[sz]|citizen|eligible|eligibility|clearance|permit|notice period|right to work"),

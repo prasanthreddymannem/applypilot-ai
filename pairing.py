@@ -14,8 +14,9 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 from applications import Job, Event, applications, evidence, save_job
-from matching import parse, evaluate
+from matching import parse, evaluate, preparation_fit
 from screening import Version, available, review, valid, intent
+from planner import Proposal, endpoint, suggest
 
 
 class Code(BaseModel):
@@ -412,7 +413,7 @@ def install_pairing(app, engine, api, save_profile):
     def queue(request: Request):
         with lock, engine.connect() as db:
             grant = queue_owner(db, request)
-            return {"active": grant["application"],
+            return {"active": grant["application"], "planner":endpoint(),
                     "jobs": [summary(k, v) for k, v in applications(db).items()]}
 
     def posting_requirements(body):
@@ -423,14 +424,18 @@ def install_pairing(app, engine, api, save_profile):
             raise HTTPException(422, "Check company, role and description.")
         return clauses
 
+    @app.post(ext + "/suggest")
+    def suggest_tool(body: Proposal, request: Request):
+        with lock, engine.connect() as db:
+            queue_owner(db, request)
+        return {"tool": suggest(body)}
+
     @app.post(ext + "/assess")
     def assess(body: Capture, request: Request):
         with lock, engine.connect() as db:
             queue_owner(db, request)
             records = list(evidence(db).values())
-        statuses = [item["status"] for item in evaluate(posting_requirements(body), records)["matches"]]
-        return dict(matched=statuses.count("Matched"), related=statuses.count("Related"),
-                    missing=statuses.count("Missing"), total=len(statuses))
+        return preparation_fit(body.role, posting_requirements(body), records)
 
     @app.post(ext + "/capture")
     def capture(body: Capture, request: Request):

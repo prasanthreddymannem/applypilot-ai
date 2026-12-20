@@ -30,6 +30,21 @@ def connect(client, **scope):
     return post
 
 
+def test_profile_survives_logout_and_new_app(tmp_path):
+    c = client_for(tmp_path)
+    post = connect(c, queue=True, profile=True)
+    post("profile/save", dict(field="postal code", value="110001",
+                              version=0, confirmed=True)).raise_for_status()
+    records = post("profile").json()["contacts"]
+    c.delete("sessions/current")
+    assert post("profile").status_code == 403
+    restored = client_for(tmp_path)
+    assert connect(restored, queue=True, profile=True)("profile").json()["contacts"] == records
+    field = Scan(site="https://example.org", nonce=uuid4(),
+                 controls=[dict(field="postal code", label="Zip code")])
+    assert suggestions(field, {}, restored.get("evidence").json(), True)[0]["value"] == "110001"
+
+
 def test_queue(tmp_path):
     c = client_for(tmp_path)
     post = connect(c, queue=True)
