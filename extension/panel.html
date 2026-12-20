@@ -8,11 +8,71 @@
   <body>
     <header><b>↗</b> ApplyPilot <em>AI</em></header>
     <main>
+      <details id="discover" class="card">
+        <summary>Discover jobs</summary>
+        <label
+          >Public Greenhouse or Lever URL<input
+            id="url"
+            type="url"
+            placeholder="Board or job link"
+        /></label>
+        <button id="capture">Read posting</button>
+        <label
+          >Title and location keywords<input
+            id="filter"
+            placeholder="Engineer India"
+            maxlength="120"
+        /></label>
+        <button id="watch" class="secondary">Watch board hourly</button>
+        <small
+          >One board per browser. Public results and your filter stay in this
+          Chrome profile, even while disconnected.</small
+        >
+        <div id="watchStatus"></div>
+        <div class="top">
+          <button class="link" id="refresh">Check now</button
+          ><button class="link" id="stopWatch">Forget board</button>
+        </div>
+        <div id="results"></div>
+        <p>Other sites</p>
+        <div class="top">
+          <a
+            href="https://www.linkedin.com/jobs/"
+            target="_blank"
+            rel="noreferrer"
+            >LinkedIn Jobs</a
+          ><a href="https://www.naukri.com/" target="_blank" rel="noreferrer"
+            >Naukri</a
+          >
+        </div>
+        <button class="secondary" id="manual">Enter a posting manually</button>
+      </details>
+      <section id="candidate" class="card" hidden>
+        <h1>Check this posting</h1>
+        <label>Job URL<input id="source" type="url" /></label>
+        <label
+          >Company · check the board name<input id="company" maxlength="180"
+        /></label>
+        <label>Role<input id="role" maxlength="180" /></label>
+        <label
+          >Description<textarea id="description" rows="7"></textarea>
+        </label>
+        <small
+          >Check dates, location and requirements. Remove any personal details.
+          Query strings and fragments are discarded.</small
+        >
+        <button id="saveJob">Queue and analyze</button>
+        <button class="secondary" id="dismiss">Discard</button>
+      </section>
       <section id="setup">
         <h1>Connect your workspace</h1>
         <p>
-          Open Browser extension in ApplyPilot, choose a saved job and create a
-          code.
+          <a href="http://127.0.0.1:8765" target="_blank" rel="noreferrer"
+            >Open ApplyPilot</a
+          >
+          to import your resume or unlock the bank. Under Browser extension,
+          select Application queue for discovery and tracking or choose one
+          saved job. Create a code.
         </p>
         <label
           >Pairing code<input id="code" autocomplete="off" maxlength="32"
@@ -29,20 +89,104 @@
           <strong id="job"></strong
           ><button class="link" id="disconnect">Disconnect</button>
         </div>
-        <button id="scan">Scan current form</button>
-        <div id="preview" hidden>
-          <h1>Review fields</h1>
-          <p id="site"></p>
-          <p>
-            Check the destination and select fields to share. The site can read
-            values immediately.
-          </p>
-          <div id="fields"></div>
-          <div class="actions">
-            <button id="fill" disabled>Fill selected</button>
+        <section id="queue" hidden>
+          <label>Application queue<select id="jobs"></select></label>
+          <div class="top">
+            <button id="reload" class="link">Refresh</button
+            ><button id="pause" class="link">Pause</button>
           </div>
+          <div id="progress" role="status"></div>
+          <details id="analysis">
+            <summary>Job fit and evidence</summary>
+            <div id="matches"></div>
+          </details>
+          <details>
+            <summary>Activity</summary>
+            <div id="activity"></div>
+          </details>
+          <button id="openForm">Open application form</button>
+          <small
+            >On the new tab, open ApplyPilot from the toolbar. Complete sign-in
+            and verification yourself. Use Next on the site and rescan after
+            each step.</small
+          >
+        </section>
+        <div id="assist">
+          <button id="scan">Scan current form</button>
+          <div id="preview" hidden>
+            <h1>Review fields</h1>
+            <p id="site"></p>
+            <p>
+              Check the destination and select fields to share. The site can
+              read values immediately.
+            </p>
+            <button id="selectAll" class="secondary">
+              Select available values
+            </button>
+            <div id="fields"></div>
+            <div class="actions">
+              <button id="fill" disabled>Fill selected</button>
+            </div>
+          </div>
+          <button id="undo" class="secondary">Undo unchanged fills</button>
         </div>
-        <button id="undo" class="secondary">Undo unchanged fills</button>
+        <section id="finish" hidden>
+          <details>
+            <summary>Attach resume</summary>
+            <label
+              >Choose PDF or DOCX<input
+                id="resume"
+                type="file"
+                accept=".pdf,.docx"
+            /></label>
+            <small
+              >The website may upload immediately. Verify the site and file
+              first.</small
+            >
+            <button id="attach">Share file with this form</button>
+          </details>
+          <button id="reviewPage" class="secondary">
+            Review before submission
+          </button>
+          <div id="summary" class="card" hidden>
+            <strong id="summaryTitle"></strong>
+            <div id="summaryFields"></div>
+            <label class="choice"
+              ><input type="checkbox" id="checked" />I checked the actual
+              values, answers and attachment on this site.</label
+            >
+            <label class="choice"
+              ><input type="checkbox" id="autoTrack" />Track automatically for 2
+              minutes if this form reports a confirmed submission. Keep the
+              panel open.</label
+            >
+            <button id="reviewed">
+              Approve review · I will submit on site
+            </button>
+          </div>
+        </section>
+        <section id="pendingReceipt" hidden>
+          <p>
+            Awaiting confirmation. Submit on the site only once. If unsure,
+            check the portal before taking another action.
+          </p>
+          <button id="receipt">Check page for confirmation</button>
+          <label class="choice"
+            ><input id="received" type="checkbox" />I saw confirmation for this
+            exact application.</label
+          >
+          <label>Resume filename (optional)<input id="sentResume" /></label>
+          <label
+            >Final answers to keep (optional)<textarea
+              id="sentAnswers"
+              rows="3"
+            ></textarea>
+          </label>
+          <button id="record">Record my confirmation</button>
+          <button class="secondary" id="cancelReview">
+            I verified nothing was sent
+          </button>
+        </section>
       </section>
       <section id="editor" hidden>
         <button id="back" class="link">← Review fields</button>
@@ -53,6 +197,10 @@
         <label class="choice"
           ><input type="checkbox" id="confirm" />I checked the facts, employer
           and personal attribution.</label
+        >
+        <label class="choice"
+          ><input type="checkbox" id="remember" />Suggest on similar questions
+          with current evidence</label
         >
         <button id="approve" disabled>Approve for this job and rescan</button>
       </section>

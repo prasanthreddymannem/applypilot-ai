@@ -1,5 +1,7 @@
 # ApplyPilot browser extension · 0.1.0
 
+This matrix describes the published preview. For the source checkout see [queue pairing, permissions and current validation](15-agent.md).
+
 Chrome Manifest V3. The unpacked extension works with a local, single-process ApplyPilot workspace. Standard HTML controls are the unit of support. A page can mix supported controls with custom or inaccessible controls.
 
 ## Install and connect

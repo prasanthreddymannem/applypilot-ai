@@ -1,3 +1,227 @@
+import { boardLink, monitor, jobUrl } from "./boards.js";
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "board") monitor();
+});
+chrome.runtime.onStartup.addListener(async () => {
+  if (
+    (await chrome.storage.local.get("watch")).watch &&
+    !(await chrome.alarms.get("board"))
+  )
+    await chrome.alarms.create("board", { periodInMinutes: 60 });
+});
+// Runs in the isolated top frame. Never return passwords, codes or hidden controls.
+async function inspectPage(href, file, action, reviewId) {
+  if (location.href !== href)
+    return { error: "Page changed. Review it again." };
+  const visible = (e) =>
+    e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+    !e.closest("[inert],[hidden],[aria-hidden=true]") &&
+    e.getBoundingClientRect().width > 2;
+  if (
+    [
+      ...document.querySelectorAll(
+        'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"]',
+      ),
+    ].some(
+      (e) =>
+        visible(e) &&
+        !(e.title === "reCAPTCHA" && e.closest(".grecaptcha-badge")),
+    )
+  )
+    return {
+      error: "Complete the verification in your browser, then scan again.",
+    };
+  const forms = [...document.forms].filter((f) =>
+    [...f.elements].some(
+      (e) =>
+        visible(e) &&
+        (e.type === "email" ||
+          e.type === "file" ||
+          e.tagName === "TEXTAREA" ||
+          e.name === "name"),
+    ),
+  );
+  const label = (e) =>
+    (
+      e.getAttribute("aria-label") ||
+      e.labels?.[0]?.innerText ||
+      e.placeholder ||
+      e.name ||
+      e.id ||
+      e.type
+    )
+      .trim()
+      .slice(0, 120);
+  const receipt = [
+    ...document.querySelectorAll(
+      "h1,h2,[role=status],.application-confirmation",
+    ),
+  ]
+    .filter(visible)
+    .some((el) =>
+      /^(?:your application (?:has been (?:submitted|received)|was submitted)|application submitted|thank you for applying|application received)[.!]?$/i.test(
+        el.innerText.trim(),
+      ),
+    );
+  if (!forms.length) {
+    return {
+      receipt,
+      witnessed: !!reviewId && globalThis.pilotSent === reviewId,
+      error: receipt
+        ? undefined
+        : "No supported form or clear receipt. Check the portal manually.",
+    };
+  }
+  if (receipt)
+    return {
+      error: "An existing confirmation is visible. Check history first.",
+    };
+  if (forms.length !== 1)
+    return { error: "Multiple forms found. Review the correct one manually." };
+  const controls = [...forms[0].elements].filter(
+    (e) =>
+      !e.disabled &&
+      /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) &&
+      !["password", "hidden", "button", "submit", "reset"].includes(e.type) &&
+      visible(e),
+  );
+  const uploads = [...forms[0].elements].filter((e) => {
+    if (
+      e.type !== "file" ||
+      e.disabled ||
+      e.closest("[inert],[hidden],[aria-hidden=true]")
+    )
+      return false;
+    const description = [label(e), e.name, e.id]
+      .join(" ")
+      .replace(/[_-]/g, " ");
+    const linked =
+      [...e.labels].some(visible) &&
+      ["resume", "resume-upload-input"].includes(e.id);
+    return (
+      (visible(e) || linked) &&
+      /\b(resume|cv)\b|résumé/i.test(description) &&
+      !/cover|additional|letter/i.test(description)
+    );
+  });
+  if (uploads.length === 1 && !controls.includes(uploads[0]))
+    controls.push(uploads[0]);
+  if (action === "reviewPage") {
+    const snapshot = () =>
+      JSON.stringify(
+        controls.map((e) => [
+          label(e),
+          e.name,
+          e.type,
+          e.value,
+          e.checked,
+          e.files?.[0]?.size,
+          e.files?.[0]?.lastModified,
+          e.required,
+          e.disabled,
+          e.selectedOptions && Array.from(e.selectedOptions, (o) => o.value),
+        ]),
+      );
+    const elements = Array.from(forms[0].elements);
+    const unchanged = () =>
+      location.href === href &&
+      forms[0].elements.length === elements.length &&
+      elements.every((el, i) => forms[0].elements[i] === el);
+    if (reviewId) {
+      const prev = globalThis.pilotReview;
+      if (
+        !prev ||
+        prev.id !== reviewId ||
+        prev.form !== forms[0] ||
+        prev.data !== snapshot() ||
+        controls.some((e, i) => prev.controls[i] !== e)
+      )
+        return { error: "Form changed. Review again." };
+      const chosen = snapshot();
+      globalThis.pilotSent = null;
+      forms[0].addEventListener(
+        "submit",
+        (e) => {
+          if (globalThis.pilotReview?.id !== reviewId) return;
+          if (
+            e.isTrusted &&
+            e.submitter &&
+            navigator.userActivation.isActive &&
+            unchanged() &&
+            chosen === snapshot()
+          )
+            globalThis.pilotSent = reviewId;
+          delete globalThis.pilotReview;
+        },
+        { once: true, capture: true },
+      );
+    } else {
+      globalThis.pilotReview = {
+        id: crypto.randomUUID(),
+        controls,
+        form: forms[0],
+        data: snapshot(),
+      };
+    }
+  }
+  if (file) {
+    const target = uploads[0];
+    if (uploads.length !== 1 || target.files.length || target.multiple)
+      return {
+        error:
+          "Choose the resume on the website. No unique empty, visible resume input.",
+      };
+    const transfer = new DataTransfer();
+    const bytes = Uint8Array.from(atob(file.data), (v) => v.charCodeAt(0));
+    transfer.items.add(new File([bytes], file.name, { type: file.type }));
+    target.files = transfer.files;
+    for (const name of ["input", "change"])
+      target.dispatchEvent(new Event(name, { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    if (
+      !target.isConnected ||
+      target.files[0]?.size !== bytes.length ||
+      target.files[0]?.name !== file.name ||
+      !target.validity.valid
+    )
+      return {
+        error:
+          "Attachment could not be verified. Check the page before retrying.",
+      };
+  }
+  const missing = controls
+    .filter(
+      (e) =>
+        !e.validity.valid ||
+        e.getAttribute("aria-invalid") === "true" ||
+        (e.getAttribute("aria-required") === "true" && !e.value),
+    )
+    .map(label);
+  return {
+    missing: [...new Set(missing)],
+    receipt: false,
+    reviewId: globalThis.pilotReview?.id,
+    fields: controls.map(
+      (e) =>
+        (uploads.includes(e)
+          ? "Resume"
+          : e.type === "file" && /^cover[_-]letter$/i.test(e.id)
+            ? "Cover letter"
+            : label(e)) +
+        " · " +
+        (e.type === "file"
+          ? e.files[0]?.name || "empty"
+          : /radio|checkbox/.test(e.type)
+            ? e.checked
+              ? "checked"
+              : "unchecked"
+            : e.value
+              ? "entered"
+              : "empty"),
+    ),
+    resume: uploads.length === 1 ? uploads[0].files[0]?.name || "" : "",
+  };
+}
 import { formEngine } from "./detector.js";
 
 const backend = "http://127.0.0.1:8765/api/v1/extension/";
@@ -38,9 +262,9 @@ async function page(tab, command, payload, documentId) {
 }
 async function handle(msg) {
   const storage = chrome.storage.session;
-  const { token, handle, label, scan } = await storage.get(null);
+  const { token, handle, label, scan, queue } = await storage.get(null);
   if (msg.action === "state")
-    return { connected: !!token, pending: !!handle, label };
+    return { connected: !!token, pending: !!handle, label, queue };
   if (msg.action === "pair") {
     const data = await call("pair", { value: msg.code });
     await storage.set(data);
@@ -61,16 +285,72 @@ async function handle(msg) {
     return {};
   }
   if (!token) throw Error("Pair with your workspace first.");
+  if (msg.action === "list") return call("queue", {}, token);
+  if (["choose", "capture", "progress"].includes(msg.action)) {
+    await storage.remove("scan");
+    if (msg.action === "choose")
+      return call("queue/" + msg.application, {}, token);
+    return call(msg.action, msg.body, token);
+  }
   const [tab] = await chrome.tabs.query({
     active: true,
     lastFocusedWindow: true,
   });
+  if (
+    queue &&
+    ["scan", "reviewPage", "attach", "receipt", "fill"].includes(msg.action)
+  ) {
+    const data = await call("queue", {}, token);
+    const job = data.jobs.find((j) => j.id === data.active);
+    if (!job || job.id !== msg.application)
+      throw Error("Select the application again.");
+    if (
+      msg.action === "receipt"
+        ? job.state !== "Awaiting receipt"
+        : !["Saved", "Preparing"].includes(job.state)
+    )
+      throw Error("Check the current stage in the queue.");
+    const expected = boardLink(job.url),
+      actual = boardLink(tab?.url || "");
+    if (!expected?.id || !actual?.id || jobUrl(expected) !== jobUrl(actual))
+      throw Error(
+        "Open this job’s hosted form and click the extension icon there. For other sites use manual entry.",
+      );
+    if (
+      msg.action !== "receipt" &&
+      expected.portal === "lever" &&
+      !new URL(tab.url).pathname.match(/\/apply\/?$/)
+    )
+      throw Error("Open the Lever application form first.");
+    const [read] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: inspectPage,
+      args: [
+        tab.url,
+        msg.action === "attach" ? msg.file : null,
+        msg.action,
+        msg.reviewId || null,
+      ],
+    });
+    if (!read?.result || read.result.error)
+      throw Error(read?.result?.error || "Page changed. Reopen the form.");
+    if (msg.action !== "receipt" && read.result.receipt)
+      throw Error("Check for an existing submission before proceeding.");
+    if (!["scan", "fill"].includes(msg.action))
+      return { ...read.result, site: actual.portal };
+  }
   if (msg.action === "scan") {
     const { documentId, result } = await page(tab, "scan");
     const { site, nonce, controls, reasons } = result;
     const data = await call(
       "previews",
-      { site, nonce, controls, work: msg.work || {} },
+      {
+        site,
+        nonce,
+        controls,
+        work: msg.work || {},
+        application: msg.application,
+      },
       token,
     );
     await storage.set({
@@ -98,6 +378,7 @@ async function handle(msg) {
         text: msg.text,
         sources: msg.sources,
         parent: msg.parent,
+        reusable: msg.reusable,
       },
       token,
     );

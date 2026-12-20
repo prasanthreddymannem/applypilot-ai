@@ -4,8 +4,12 @@
   "version": "0.1.0",
   "minimum_chrome_version": "116",
   "description": "Review verified career evidence and fill selected application fields from your local ApplyPilot workspace.",
-  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
-  "host_permissions": ["http://127.0.0.1/*"],
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel", "alarms"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://boards-api.greenhouse.io/*",
+    "https://api.lever.co/*"
+  ],
   "action": { "default_title": "Review with ApplyPilot" },
   "background": { "service_worker": "worker.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" }

@@ -4,6 +4,8 @@
 
 **Keep the evidence behind your answers. Reuse it on your next application.**
 
+**Trying the latest source?** See the [Chrome application queue walkthrough](docs/15-agent.md) for resume grouping, public job discovery, selected attachments and confirmation tracking. These changes are outside the published v0.1.0 preview.
+
 Job seekers repeatedly type the same details, look up project outcomes and rewrite answers to slightly different questions. Weeks later, it can be hard to remember which version went to which employer.
 
 ApplyPilot is a local workspace for that entire process. Build a **Career Evidence Bank** from your resume and notes, compare a posting against verified facts, prepare answers, fill selected form fields and keep a record of what you sent.

@@ -1,5 +1,5 @@
 import { chromium } from "playwright";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { resolve, join } from "node:path";
 import { mkdtemp, cp, readFile, writeFile, rm } from "node:fs/promises";
@@ -15,8 +15,25 @@ await writeFile(
   worker,
   (await readFile(worker, "utf8")).replace(":8765/", ":18767/"),
 );
+for (const name of ["manifest.json", "boards.js"]) {
+  const path = join(ext, name);
+  let source = (await readFile(path, "utf8"))
+    .replaceAll("greenhouse.io", "greenhouse.test")
+    .replaceAll("lever.co", "lever.test");
+  if (name === "manifest.json") {
+    const manifest = JSON.parse(source);
+    manifest.host_permissions.push(
+      "https://job-boards.greenhouse.test/*",
+      "https://jobs.lever.test/*",
+    );
+    source = JSON.stringify(manifest);
+  }
+  await writeFile(path, source);
+}
 const server = spawn(
-  process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python",
+  process.platform === "win32"
+    ? ".venv/Scripts/python.exe"
+    : ".venv/bin/python",
   [
     "-u",
     "-c",
@@ -68,6 +85,37 @@ try {
   await ui.goto("http://127.0.0.1:18767");
   await ui.locator("[name=password]").fill("test-workspace-only");
   await ui.getByRole("button", { name: "Unlock workspace" }).click();
+  const testResume = execFileSync(
+    process.platform === "win32"
+      ? ".venv/Scripts/python.exe"
+      : ".venv/bin/python",
+    [
+      "-c",
+      `
+from reportlab.pdfgen.canvas import Canvas
+import sys,io
+buf=io.BytesIO()
+pdf=Canvas(buf)
+for i,line in enumerate(["Skills","Python","Employment","Engineer | TCS | Jan 2020 - Dec 2022","Built billing reports","Improved accessibility","Education","B.Tech","Example University","2016 - 2020"]):
+    pdf.drawString(50,730-25*i,line)
+pdf.save()
+sys.stdout.buffer.write(buf.getvalue())`,
+    ],
+  );
+  if (process.env.TEST_IMPORT) {
+    await ui.getByRole("button", { name: "Import resume" }).first().click();
+    await ui.locator("input[type=file]").setInputFiles({
+      name: "sample.pdf",
+      mimeType: "application/pdf",
+      buffer: testResume,
+    });
+    await ui.getByText(/Full extracted text/).waitFor({ timeout: 30000 });
+    assert.equal(await ui.locator(".suggestions button").count(), 3);
+    for (let i = 0; i < 3; i++)
+      await ui.getByText("Approve item", { exact: true }).click();
+    await ui.getByText("Import approved (3)").click();
+    await ui.getByText(/Imported 3/).waitFor();
+  }
   await ui.getByRole("button", { name: "Applications", exact: true }).click();
   await ui.locator(".jobrow").first().click();
   await ui.getByRole("button", { name: "Connect extension" }).click();
@@ -143,7 +191,13 @@ try {
     ),
   );
   await press("#scan");
-  await panel.locator("#fields select").first().selectOption({ index: 1 });
+  const workEntry = panel.locator("#fields select").first();
+  const selectedRole = workEntry
+    .locator("option")
+    .filter({ hasText: "Example Labs" });
+  await workEntry.selectOption({
+    value: await selectedRole.getAttribute("value"),
+  });
   const employer = panel
     .locator("#fields .card")
     .filter({ hasText: "Work entry 1 · Employer" })
@@ -159,6 +213,161 @@ try {
   await page.bringToFront();
   await press("#scan");
   await panel.getByText(/Pairing unavailable/).waitFor();
+  // Separate owner consent. No data goes to a live ATS. All origins below
+  // are reserved .test domains remapped in the temporary extension copy.
+  await panel.click("#disconnect");
+  await ui.locator("select[name=job]").selectOption("queue");
+  await ui.getByText("Create pairing code").click();
+  await ui.getByTestId("pair-code").waitFor();
+  await panel.fill("#code", await ui.getByTestId("pair-code").innerText());
+  await panel.click("#pair");
+  await ui.getByText("Approve extension").click();
+  await panel.click("#connect");
+  await panel.waitForSelector("#jobs");
+
+  const leverId = "22222222-2222-4222-8222-222222222222";
+  for (const gh of [true, false]) {
+    const origin = gh
+      ? "https://job-boards.greenhouse.test"
+      : "https://jobs.lever.test";
+    const api = gh
+      ? "https://boards-api.greenhouse.test"
+      : "https://api.lever.test";
+    const url = origin + "/sample" + (gh ? "/jobs/42" : "/" + leverId);
+    const data = gh
+      ? {
+          title: "Platform Engineer",
+          company_name: "Sample",
+          location: { name: "Delhi" },
+          id: 42,
+          content: "&lt;p&gt;Required: Python&lt;/p&gt;",
+        }
+      : {
+          text: "System Engineer",
+          id: leverId,
+          categories: { location: "Delhi" },
+          descriptionPlain: "Required: Java",
+        };
+    await browser.route(api + "/**", (route) =>
+      route.fulfill({
+        json: route
+          .request()
+          .url()
+          .includes(gh ? "/42" : leverId)
+          ? data
+          : gh
+            ? { jobs: [data] }
+            : [data],
+      }),
+    );
+    await browser.route(origin + "/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body:
+          "<form onsubmit=\"event.preventDefault();window.sent=true;this.outerHTML='<h1>Application submitted</h1>'\"><label>First name<input></label><input type=email>" +
+          (gh
+            ? '<label for="resume">Attach</label><input id="resume" style="width:1px;height:1px" type=file><label for="cover_letter">Attach</label><input type=file id=cover_letter>'
+            : '<label for="resume-upload-input">Resume/CV</label><input type=file name=resume id=resume-upload-input style="opacity:0">') +
+          "<label>Why this role?<textarea required></textarea></label><button>Submit</button></form>",
+      }),
+    );
+    await panel.evaluate(
+      () => (document.querySelector("#discover").open = true),
+    );
+    await panel.fill("#url", url);
+    await panel.fill("#filter", "Engineer Delhi");
+    await panel.click("#watch");
+    await panel.locator("#results button").first().waitFor();
+    await panel.click("#results button");
+    await panel.locator("#description").waitFor();
+    assert.match(await panel.inputValue("#description"), /Required:/);
+    await panel.click("#saveJob");
+    await panel.locator("#matches .card").first().waitFor();
+    if (gh && process.env.TEST_IMPORT)
+      assert.match(await panel.locator("#matches").textContent(), /Matched/);
+    await panel.click("#pause");
+    await panel.locator("#progress").getByText("Paused").waitFor();
+    await panel.click("#pause");
+    await panel.locator("#openForm").waitFor();
+    const opening = browser.waitForEvent("page");
+    await panel.click("#openForm");
+    const form = await opening;
+    await form.locator("textarea").waitFor();
+    await form.bringToFront();
+    await form.evaluate(() =>
+      document.body.insertAdjacentHTML("afterbegin", "<input type=password>"),
+    );
+    await press("#scan");
+    await panel.getByText(/Complete the verification/).waitFor();
+    await form.locator("input[type=password]").evaluate((e) => e.remove());
+    await press("#scan");
+    await panel.locator("#selectAll").waitFor();
+    await press("#selectAll");
+    await press("#fill");
+    await panel.getByText(/Review the form\./).waitFor();
+    assert.equal(
+      await form.inputValue("input[type=email]"),
+      "asha@example.org",
+    );
+    await press("#reviewPage");
+    await panel.getByText(/Resolve on the form/).waitFor();
+    await form.fill("textarea", "Synthetic answer");
+    await panel.setInputFiles("#resume", {
+      name: "sample.pdf",
+      mimeType: "application/pdf",
+      buffer: testResume,
+    });
+    await press("#attach");
+    await panel.getByText(/selected on page/).waitFor();
+    assert.equal(
+      await form.evaluate(
+        () => document.querySelector("input[type=file]").files[0].name,
+      ),
+      "sample.pdf",
+    );
+    await press("#reviewPage");
+    await panel.locator("#summary").waitFor();
+    await press("#checked");
+    await form.fill("textarea", "Updated synthetic answer");
+    await press("#reviewed");
+    await panel.getByText(/Form changed/).waitFor();
+    assert.equal(await panel.locator("#pendingReceipt").isVisible(), false);
+    await press("#reviewPage");
+    await panel.locator("#summary").waitFor();
+    await panel.getByText("Resume · sample.pdf", { exact: true }).waitFor();
+    if (gh)
+      await panel.getByText("Cover letter · empty", { exact: true }).waitFor();
+    if (process.env.PILOT_VISUAL && gh) {
+      await panel.setViewportSize({ width: 410, height: 860 });
+      await panel
+        .locator("#summary")
+        .screenshot({ path: "build/agent-review.png" });
+    }
+    await press("#checked");
+    if (gh) await press("#autoTrack");
+    await press("#reviewed");
+    await panel.locator("#pendingReceipt").waitFor();
+    assert.equal(await form.evaluate(() => !!window.sent), false);
+    await press("#record");
+    await panel.getByText(/Confirm only/).waitFor();
+    await form.click("button");
+    if (!gh) {
+      await press("#receipt");
+      await panel.getByText(/Confirmation heading found/).waitFor();
+      await press("#received");
+      await press("#record");
+    }
+    await panel.locator("#progress").getByText("Applied").waitFor();
+    await form.close();
+    await panel.evaluate(
+      () => (document.querySelector("#discover").open = true),
+    );
+    await panel.click("#stopWatch");
+  }
+  assert.equal(await panel.locator("#jobs option").count(), 4);
+  console.log(
+    "Two simulated ATS journeys passed including discovery, review, upload and user-confirmed tracking",
+  );
   await ui.getByRole("button", { name: "Close", exact: true }).click();
   await ui.getByRole("button", { name: "Questions", exact: true }).click();
   await ui.getByLabel("Saved questions").selectOption({ index: 1 });

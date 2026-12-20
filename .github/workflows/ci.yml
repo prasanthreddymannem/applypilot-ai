@@ -36,6 +36,7 @@ jobs:
         run: |
           npm run build
           node tests/grouping.mjs
+          node tests/boards.mjs
       - name: Install and check Python wheels
         run: |
           python -m venv .venv
@@ -55,6 +56,8 @@ jobs:
           docker build -t applypilot-parser:m2.1 parser
           node tests/browser.mjs
       - name: Test the unpacked extension on controlled forms
+        env:
+          TEST_IMPORT: '1'
         run: |
           npx playwright install chromium --no-shell
           node tests/extension.mjs

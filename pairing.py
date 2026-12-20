@@ -34,7 +34,7 @@ class Capture(BaseModel):
 class Progress(BaseModel):
     application: UUID
     revision: int
-    action: str = Field(pattern="^(pause|resume|review|cancel|confirm)$")
+    action: str = Field(pattern="^(pause|resume|review|cancel|confirm|receipt)$")
     confirmed: bool = False
     resume: str = Field(default="", max_length=300)
     answers: str = Field(default="", max_length=12000)
@@ -373,7 +373,8 @@ def install_pairing(app, engine, api):
     @app.post(ext + "/progress")
     def progress(body: Progress, request: Request):
         labels = {"pause": "paused", "resume": "resumed", "review": "awaiting receipt",
-                  "cancel": "user confirmed not sent", "confirm": "user confirmed portal receipt"}
+                  "cancel": "user confirmed not sent", "confirm": "user confirmed portal receipt",
+                  "receipt": "observed form submit and site confirmation"}
         with lock, engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
             grant = queue_owner(db, request)
@@ -383,12 +384,12 @@ def install_pairing(app, engine, api):
                 raise HTTPException(409, "Job changed. Refresh the queue.")
             state = summary(key, job)["state"]
             allowed = {"Saved": ("pause","review"), "Preparing": ("pause","review"),
-                       "Paused": ("resume",), "Awaiting receipt": ("cancel","confirm")}
+                       "Paused": ("resume",), "Awaiting receipt": ("cancel","confirm","receipt")}
             if body.action not in allowed.get(state, ()):
                 raise HTTPException(409, "Check application history before continuing.")
-            if body.action in ("review","confirm","cancel") and not body.confirmed:
+            if body.action in ("review","confirm","cancel","receipt") and not body.confirmed:
                 raise HTTPException(422, "Explicit confirmation required.")
-            sent = body.action == "confirm"
+            sent = body.action in ("confirm","receipt")
             event = Event(at=datetime.now(UTC), stage="Applied" if sent else "Preparing",
                           note="Agent · " + labels[body.action], submitted=sent, evidence=[],
                           resume=body.resume if sent else "", answers=body.answers if sent else "")

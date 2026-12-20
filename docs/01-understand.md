@@ -4,6 +4,17 @@ Proposed v1 for agreement · 19 December 2026 · GeeksforGeeks Build with Codex
 
 ## Product decision
 
+### Approved extension-first increment after v0.1.0
+
+These scoped changes supersede earlier exclusions for navigation, files and monitoring in the source checkout. See [the workflow and limits](15-agent.md).
+
+- As an applicant I can review grouped roles and education, correct a grouping and retain the source. Protect employment dates from dates inside achievements. Keep promotions distinct.
+- I can monitor one chosen public board while Chrome runs, filter locally, review a job before saving and resume several saved applications after restarting. Watching must be optional and removable. Discovery alone never adds an application.
+- I can grant queue access separately from single-job pairing. Open the selected hosted form on request. Check the posting identity before sharing, require a deliberate file choice and sharing action, pause for verification and withhold conflicting current roles.
+- I can review missing fields, correct changed answers and submit personally. Approval alone cannot record success. Keep uncertain attempts pending and distinguish user reports from observed confirmation. No real submissions in tests.
+
+### Original scope
+
 Help a working software engineer finish a second application faster, with fewer repeated keystrokes and answers they can defend in an interview. The **Career Evidence Bank** supplies both the browser extension and the application workspace. A correction should improve future applications while preserving the record of earlier submissions.
 
 Start with one person per private installation, English resumes and postings, desktop Chrome, and a local web app. These are proposed launch boundaries. The complete core workflow must run after installation without a cloud account, paid API, model download, GPU or internet connection beyond visiting the employer's site.
