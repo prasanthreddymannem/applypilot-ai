@@ -169,6 +169,36 @@ def runtime(archive):
     archive.writestr("licenses/runtime.txt", "\n".join(inventory) + "\n")
 
 
+SCREENSHOTS = {
+    "bank.png": "a149d3e462f0d6f1362d4a3101b926843244e68b2962581ccc17bbd69a836cb8",
+    "extension.png": "cd0d99f64333a85aec27b34559ea4b54d26259b6169b98ec14bf0d8f91331555",
+    "fit.png": "323b7ea01cf7772f4c77cb460091d55588b2652f2296ac8283444818884463ea",
+    "import.png": "608a9cec6b4cfeb8d93827d157d6484f4b5a6d35c2def0c283a2d6d2cb2798a7",
+    "reuse.png": "2887cddc49c1318a3414f5f8e8a3cf46b4027933757e35cb698b3ea8c0523fa6",
+}
+
+
+def check_content(name, data):
+    if name.startswith("models/"):
+        expected = ASSETS[Path(name).name][1]
+    elif name.startswith("docs/images/"):
+        expected = SCREENSHOTS[Path(name).name]
+    else:
+        text = data.decode("utf-8")
+        if re.search(
+            r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:github_pat_|gh[pousr]_)[\w-]{24,}"
+            r"|AKIA[A-Z0-9]{16}|https?://[^\s/@]+:[^\s/@]+@"
+            r"|(?<![\w-])(?:api[_-]?key|password|access_token|client_secret)[\"']?\s*[:=]\s*[\"'][^\s\"']{8,}[\"']"
+            r"|(?:[a-z]:[\\/]+users[\\/]+|/(?:home|Users)/)[\w.-]+[/\\]"
+            r"|\"schema_version\"\s*:\s*\d+\s*,\s*\"records\"\s*:\s*\{",
+            text,
+        ):
+            raise ValueError(f"Review potentially private content in {name}")
+        return
+    if sha256(data).hexdigest() != expected:
+        raise ValueError(f"Unreviewed binary in {name}")
+
+
 def verify_preview(out):
     checksums = []
     common = None
@@ -187,9 +217,8 @@ def verify_preview(out):
             if set(names) != expected or len(names) != len(expected) or archive.testzip():
                 raise ValueError(f"Review archive contents: {path}")
             digests = {n: sha256(archive.read(n)).hexdigest() for n in names}
-            for model, (_, digest) in ASSETS.items():
-                if digests["models/" + model] != digest:
-                    raise ValueError(model)
+            for name in names:
+                check_content(name, archive.read(name))
             for n in names:
                 if n.startswith("licenses/") and len(archive.read(n)) < 100:
                     raise ValueError(n)

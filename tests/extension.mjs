@@ -16,7 +16,7 @@ await writeFile(
   (await readFile(worker, "utf8")).replace(":8765/", ":18767/"),
 );
 const server = spawn(
-  ".venv/Scripts/python.exe",
+  process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python",
   [
     "-u",
     "-c",

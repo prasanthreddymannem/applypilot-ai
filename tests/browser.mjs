@@ -4,8 +4,9 @@ import { once } from "node:events";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
+const python = process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python";
 const server = spawn(
-  ".venv/Scripts/python.exe",
+  python,
   [
     "-u",
     "-c",
@@ -71,7 +72,7 @@ try {
   await wide("welcome");
   if (process.env.TEST_IMPORT) {
     for (const kind of ["pdf", "docx"]) {
-      const buffer = execFileSync(".venv/Scripts/python.exe", [
+      const buffer = execFileSync(python, [
         "-c",
         `import sys; sys.path.insert(0,'tests'); from resumes import fixture; sys.stdout.buffer.write(fixture(1,'${kind}')[0])`,
       ]);

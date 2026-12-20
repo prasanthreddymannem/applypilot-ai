@@ -1,5 +1,7 @@
 # ApplyPilot AI
 
+[![CI](https://github.com/prasanthreddymannem/applypilot-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/prasanthreddymannem/applypilot-ai/actions/workflows/ci.yml)
+
 **Keep the evidence behind your answers. Reuse it on your next application.**
 
 Job seekers repeatedly type the same details, look up project outcomes and rewrite answers to slightly different questions. Weeks later, it can be hard to remember which version went to which employer.
