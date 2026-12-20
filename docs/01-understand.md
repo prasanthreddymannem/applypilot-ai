@@ -155,6 +155,10 @@ These are proposed pass conditions, not achieved results. Use synthetic or conse
 
 Bulk applications, automatic submission, job scraping, inbox synchronization, resume generation, coaching chat, hosted accounts and universal autofill are outside v1. Expand portal coverage one verified adapter at a time. Revisit the first portal after confirming where early users actually apply.
 
+## Section grouping and approval
+
+During import a candidate can review technology names separately while retaining the full job or project description. Inline product labels and wrapped bullets stay with the parent. Store a job's city independently of role, employer, dates and contact location. Uncertain suggestions start unchecked and a single approval action saves only included items.
+
 ## One-page resume review
 
 A returning applicant can import text-based files without Docker, inspect section counts and text outside suggestions, correct missed items, choose contact reuse once and approve all new details together. Empty work or education sections require a visible warning. Automated testing must never populate a real profile. The user’s A–D sequence supersedes the original stage order for this iteration. Stop after Part A for testing.

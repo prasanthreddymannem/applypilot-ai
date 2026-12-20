@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { combined } from "./fictional-resumes.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
@@ -74,13 +75,21 @@ try {
   await click("Menu");
   await wide("welcome");
   await click("Import resume");
-  await fill("Paste your resume","applicant@example.org\nSummary\nAn unmapped sentence\nSkills\nJava");
+  await fill(
+    "Paste your resume",
+    "applicant@example.org\nSummary\nAn unmapped sentence\nSkills\nJava",
+  );
   await click("Review text");
-  await page.getByText(/No experience found/).waitFor({timeout:45000});
+  await page.getByText(/No experience found/).waitFor({ timeout: 45000 });
   await page.getByText(/No education found/).waitFor();
-  await page.locator(".unassigned").getByText(/An unmapped sentence/).waitFor();
-  await page.getByRole("radio",{name:"No",exact:true}).waitFor();
-  assert.ok(await page.getByRole("radio",{name:"No",exact:true}).isChecked());
+  await page
+    .locator(".unassigned")
+    .getByText(/An unmapped sentence/)
+    .waitFor();
+  await page.getByRole("radio", { name: "No", exact: true }).waitFor();
+  assert.ok(
+    await page.getByRole("radio", { name: "No", exact: true }).isChecked(),
+  );
   await click("Close");
   await click("Profile setup");
   await page.getByLabel("Interview topic").selectOption("notice period");
@@ -117,13 +126,17 @@ try {
         buffer,
       });
       await page.getByText(/Full extracted text/).waitFor({ timeout: 55000 });
-      await page.getByText("Experience · 1",{exact:true}).waitFor();
-      await page.getByText("Education · 1",{exact:true}).waitFor();
-      await page.locator(".suggestions").getByRole("button", { name: /Skill.*Python/ }).click();
+      await page.getByText("Experience · 1", { exact: true }).waitFor();
+      await page.getByText("Education · 1", { exact: true }).waitFor();
+      await page
+        .locator(".suggestions")
+        .getByRole("button", { name: /Skill.*Python/ })
+        .click();
       if (kind === "pdf") {
         await fill("Details", "Python on a personal project");
-        await click("Approve item");
-        await click("Import approved (1)");
+        await click("Clear selection");
+        await page.getByLabel("Include this item").check();
+        await click("Approve and save all (1)");
         await page.getByText(/Imported 1/).waitFor();
         await page.getByText("Python", { exact: true }).click();
         await page.getByText("Python on a personal project").first().waitFor();
@@ -134,7 +147,9 @@ try {
         await click("Close");
       } else {
         await page
-          .getByRole("button", { name: "Already saved", exact: true })
+          .locator(".suggestions")
+          .getByText(/Already saved/)
+          .first()
           .waitFor();
         await click("Close");
         await page.getByText("Python", { exact: true }).click();
@@ -258,6 +273,62 @@ try {
   assert.equal(
     await page.getByRole("button", { name: "Copy", exact: true }).count(),
     0,
+  );
+  await page.getByRole("button", { name: /All evidence/ }).click();
+  await click("Import resume");
+  await fill(
+    "Paste your resume",
+    [...combined, "Employment", "Uncertain Product | Fictional"].join("\n"),
+  );
+  await click("Review text");
+  await page
+    .getByText(/Excluded until reviewed/)
+    .first()
+    .waitFor({ timeout: 45000 });
+  assert.equal(
+    await page.getByLabel("Include Experience · Uncertain Product").isChecked(),
+    false,
+  );
+  assert.equal(
+    await page
+      .getByRole("button", { name: /Approve and save all|Import approved/ })
+      .count(),
+    1,
+  );
+  await page.getByRole("button", { name: /Approve and save all/ }).click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  await page.reload();
+  const saved = await page.evaluate(async () =>
+    Object.values(await (await fetch("/api/v1/evidence")).json()),
+  );
+  const jobs = saved.filter((r) => r.kind === "Experience");
+  assert.deepEqual(
+    jobs.map((r) => [r.title, r.context, r.city, r.start, r.end]),
+    [["Software Engineer", "Pebble Wharf", "Cardiff", "2021-03", "Present"]],
+  );
+  assert.match(jobs[0].details, /Harbor Notes[\s\S]*PDF guides/);
+  assert.equal(
+    saved.filter(
+      (r) =>
+        r.kind === "Project" &&
+        ["Orchard Atlas", "Lantern Ledger"].includes(r.title),
+    ).length,
+    2,
+  );
+  assert.equal(saved.filter((r) => r.kind === "Education").length, 1);
+  assert.ok(
+    saved.some(
+      (r) =>
+        r.kind === "Contact" && r.context === "City" && r.title === "Bristol",
+    ),
+  );
+  assert.ok(
+    saved
+      .filter((r) => r.kind === "Skill")
+      .every((r) => !r.title.includes(",") && !r.title.includes("://")),
+  );
+  console.log(
+    "One-save resume verified after reload. Uncertain employment excluded.",
   );
   await click("Lock workspace");
   await page.getByText("Welcome back").waitFor();

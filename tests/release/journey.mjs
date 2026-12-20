@@ -251,12 +251,10 @@ sys.stdout.buffer.write(buf.getvalue())
     .locator(".suggestions button")
     .filter({ hasText: "release@example.org" })
     .click();
-  await ui.getByLabel("Private").uncheck();
-  await click("Approve item");
-  await click("Approve item");
-  await click("Approve item");
-  await click("Approve item");
-  await click("Import approved (4)");
+  await ui.getByRole("radio", {name:"Yes",exact:true}).check();
+  await ui.getByLabel("Include Contact · Marin Day").uncheck();
+  await ui.getByLabel("Include Skill · WCAG").check();
+  await click("Approve and save all (4)");
   await ui.getByText(/Imported 4/).waitFor();
   await click("Applications");
   await application("Meridian", q1, false);

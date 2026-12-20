@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 import { Upload, FileText } from "lucide-react";
-import { extract, type Candidate, type Line } from "./extract";
+import {
+  skillShape,
+  reviewReason,
+  extract,
+  type Candidate,
+  type Line,
+} from "./extract";
 import "./import.css";
 import { ContactUse, type Policy } from "./ContactUse";
 
 type Item = Candidate & { selected: boolean };
 function problem(item: Item) {
   const { title, context, details, start, end, kind } = item;
+  if (kind === "Skill" && !skillShape(title.trim()))
+    return "Enter a skill name without a sentence or URL.";
+  if ((item.city || "").length > 120) return "Check the job city.";
   const validDate = /^[1-9]\d{3}(-(0[1-9]|1[012]))?$/;
   if (
     !title.trim() ||
@@ -36,7 +45,7 @@ function signature(r: Existing) {
   return (
     r.kind === "Skill"
       ? [r.kind, r.title]
-      : [r.kind, r.title, r.context, r.start, r.end, r.details]
+      : [r.kind, r.title, r.context, r.city || "", r.start, r.end, r.details]
   )
     .join("|")
     .toLowerCase()
@@ -90,7 +99,9 @@ export function ImportResume({
   const current = items[active];
   const known = new Set(existing.map(signature));
   const matches = items.map((item) => known.has(signature(item)));
-  const chosen = items.filter((item, i) => item.selected && !matches[i]);
+  const chosen = items.filter(
+    (item, i) => item.selected && !matches[i] && !problem(item),
+  );
   async function attempt(action: () => Promise<void>) {
     lock(true);
     setWorking(true);
@@ -149,7 +160,12 @@ export function ImportResume({
     setLines(data);
     setActive(0);
     setId(crypto.randomUUID());
-    setItems(extract(data, name).map((item) => ({ ...item, selected: false })));
+    setItems(
+      extract(data, name).map((item) => ({
+        ...item,
+        selected: !reviewReason(item) && !problem({ ...item, selected: false }),
+      })),
+    );
   }
   async function read(file: File) {
     const kind = file.name.split(".").pop()?.toLowerCase();
@@ -178,17 +194,22 @@ export function ImportResume({
     );
   }
   function input(
-    name: "title" | "context" | "details" | "start" | "end",
+    name: "title" | "city" | "context" | "details" | "start" | "end",
     label: string,
     maxLength: number,
     required = false,
   ) {
     const props = {
-      value: current[name],
+      value: current[name] ?? "",
       required,
       maxLength,
       onChange: (e: { target: { value: string } }) =>
-        update({ [name]: e.target.value, selected: false }),
+        update({
+          [name]: e.target.value,
+          selected:
+            current.selected &&
+            !reviewReason({ ...current, [name]: e.target.value }),
+        }),
     };
     return (
       <label>
@@ -377,6 +398,16 @@ export function ImportResume({
           {fresh.length > 0 && (
             <section className="batch">
               <strong>All new details</strong>
+              <button
+                type="button"
+                className="secondary"
+                disabled={working}
+                onClick={() =>
+                  setItems(items.map((r) => ({ ...r, selected: false })))
+                }
+              >
+                Clear selection
+              </button>
               {items.map((item, i) =>
                 matches[i] ? null : (
                   <article key={i}>
@@ -391,7 +422,7 @@ export function ImportResume({
                       {item.kind} · {item.title} · Edit
                     </button>
                     <div>
-                      {[item.context, item.start, item.end]
+                      {[item.context, item.city, item.start, item.end]
                         .filter(Boolean)
                         .join(" · ")}
                     </div>
@@ -400,23 +431,33 @@ export function ImportResume({
                     {item.kind !== "Contact" && item.private && (
                       <small>Private</small>
                     )}
-                    {problem(item) && <p role="alert">{problem(item)}</p>}
+                    {(problem(item) || reviewReason(item)) && (
+                      <p role="alert">
+                        {problem(item) || reviewReason(item)}{" "}
+                        {item.selected && !problem(item)
+                          ? "Confirmed."
+                          : "Excluded until reviewed."}
+                      </p>
+                    )}
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={item.selected && !problem(item)}
+                        disabled={working || !!problem(item)}
+                        onChange={(e) =>
+                          setItems(
+                            items.map((r, j) =>
+                              i === j
+                                ? { ...r, selected: e.target.checked }
+                                : r,
+                            ),
+                          )
+                        }
+                      />
+                      Include {item.kind} · {item.title}
+                    </label>
                   </article>
                 ),
-              )}
-              {fresh.some(problem) && (
-                <p role="alert">
-                  Edit the highlighted details before approving everything.
-                </p>
-              )}
-              <button
-                disabled={working || fresh.some(problem) || fresh.length > 250}
-                onClick={() => void attempt(() => approve(fresh))}
-              >
-                Approve and save all ({fresh.length})
-              </button>
-              {fresh.length > 250 && (
-                <p>Choose up to 250 items at a time below.</p>
               )}
             </section>
           )}
@@ -449,7 +490,7 @@ export function ImportResume({
                     {matches[i]
                       ? "· Already saved"
                       : item.selected
-                        ? "· Approved"
+                        ? "· Included"
                         : ""}
                   </small>
                   {item.title || "Untitled"}
@@ -457,22 +498,7 @@ export function ImportResume({
               ))}
             </div>
             {current ? (
-              <form
-                key={active}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setError("");
-                  if (!current.selected && problem(current))
-                    return setError(problem(current));
-                  update({ selected: !current.selected });
-                  if (!current.selected) {
-                    const next = items.findIndex(
-                      (item, i) => i > active && !item.selected && !matches[i],
-                    );
-                    if (next >= 0) setActive(next);
-                  }
-                }}
-              >
+              <form key={active} onSubmit={(e) => e.preventDefault()}>
                 <div className="quote">
                   <small>{current.source}</small>
                   <div style={{ whiteSpace: "pre-wrap" }}>
@@ -572,6 +598,8 @@ export function ImportResume({
                   160,
                   current.kind === "Experience",
                 )}
+                {current.kind === "Experience" &&
+                  input("city", "Job city", 120)}
                 {input("details", "Details", 5000, true)}
                 <div className="dates">
                   {input("start", "Start (YYYY-MM)", 7)}
@@ -589,16 +617,20 @@ export function ImportResume({
                     Private · exclude from reuse
                   </label>
                 )}
-                <button
-                  disabled={working || matches[active]}
-                  className="secondary"
-                >
-                  {matches[active]
-                    ? "Already saved"
-                    : current.selected
-                      ? "Undo approval"
-                      : "Approve item"}
-                </button>
+                {problem(current) && <p role="alert">{problem(current)}</p>}
+                {matches[active] ? (
+                  <small>Already saved</small>
+                ) : (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      disabled={working || !!problem(current)}
+                      checked={current.selected && !problem(current)}
+                      onChange={(e) => update({ selected: e.target.checked })}
+                    />
+                    Include this item
+                  </label>
+                )}
               </form>
             ) : (
               <p>
@@ -607,12 +639,16 @@ export function ImportResume({
             )}
           </div>
           <div className="top commit">
-            <small>Only approved items will be saved as verified.</small>
+            <small>
+              {chosen.length} included · {fresh.length - chosen.length} left out
+              · {items.length - fresh.length} already saved.{" "}
+              {chosen.length > 250 ? "Choose up to 250." : ""}
+            </small>
             <button
-              disabled={working || !chosen.length}
+              disabled={working || !chosen.length || chosen.length > 250}
               onClick={() => void attempt(() => approve(chosen))}
             >
-              Import approved ({chosen.length})
+              Approve and save all ({chosen.length})
             </button>
           </div>
         </>

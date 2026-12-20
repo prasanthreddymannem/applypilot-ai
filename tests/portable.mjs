@@ -74,8 +74,7 @@ try {
       "Projects\nRecovery\n- I restored checkout by reverting a failed deployment.",
     );
   await click("Review text");
-  await click("Approve item");
-  await click("Import approved (1)");
+  await click("Approve and save all (1)");
   await click("Add a job");
   await page
     .getByLabel("Job description")

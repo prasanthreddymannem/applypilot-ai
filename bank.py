@@ -50,6 +50,7 @@ class Entry(BaseModel):
     start: str = Field(default="", pattern=r"^$|^[1-9]\d{3}(-(0[1-9]|1[012]))?$")
     end: str = Field(default="", pattern=r"^$|^Present$|^[1-9]\d{3}(-(0[1-9]|1[012]))?$")
     outcome: str = Field(default="", max_length=1000)
+    city: str = Field(default="", max_length=120)
 
     @model_validator(mode="after")
     def validate_dates(self):
@@ -146,7 +147,7 @@ def migrate(conn):
 def identity(row, *, import_skill=False):
     fields = [row.kind, row.title]
     if row.kind != "Skill" or not import_skill:
-        fields.extend([row.context, row.start, row.end, row.details, row.outcome])
+        fields.extend([row.context, row.start, row.end, row.details, row.outcome, row.city])
     return tuple(" ".join(field.casefold().split()) for field in fields)
 
 

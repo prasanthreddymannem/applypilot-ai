@@ -68,6 +68,7 @@ const blank = {
   start: "",
   end: "",
   outcome: "",
+  city: "",
 };
 type Entry = typeof blank;
 type Row = Entry & {
@@ -309,7 +310,10 @@ function App() {
   }
   function edit() {
     const values = Object.fromEntries(
-      Object.keys(blank).map((field) => [field, current[field as keyof Entry]]),
+      Object.keys(blank).map((field) => [
+        field,
+        current[field as keyof Entry] ?? blank[field as keyof Entry],
+      ]),
     ) as Entry;
     setDraft(values);
     setError("");
@@ -792,7 +796,13 @@ function App() {
             <h2>{current.title}</h2>
             <Badge row={current} /> {current.private && "Private"}
             <p>
-              {[current.kind, current.context, current.start, current.end]
+              {[
+                current.kind,
+                current.context,
+                current.city,
+                current.start,
+                current.end,
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </p>
@@ -848,6 +858,7 @@ function App() {
                   {[
                     r.kind,
                     r.context,
+                    r.city,
                     r.start,
                     r.end,
                     r.private ? "Private" : "Shareable",
@@ -972,6 +983,7 @@ function App() {
                 true,
                 5000,
               )}
+              {index === 1 && field("city", "Job city", false, false, 120)}
               {field("outcome", "Outcome or impact", false, false, 1000)}
               {field(
                 "source",
