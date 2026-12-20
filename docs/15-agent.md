@@ -2,6 +2,26 @@
 
 Source checkout only. Use the local server and extension from the same checkout. The public preview predates this workflow.
 
+## Give the assistant a goal
+
+Pair with either queue option below. Under **Discover jobs**, watch at least one public employer board. The assistant uses those same sources, with your goal replacing the scheduled keyword filters for this search. It does not change scheduled filters.
+
+1. In **Application assistant**, send “Find relevant backend engineering jobs in Bengaluru and prepare my applications.” You can also ask “Find system engineer roles” and reply with a city or remote when prompted. Use role and location only. This is a limited English command interface. Complex constraints like exclusions, pay ranges and alternative locations are unsupported.
+2. Check **Activity** for progress. The assistant reads up to five boards, excludes canonical URLs already in the queue and compares up to three new postings in round-robin board order. It requires role words in the title and place words in the location, with a few aliases such as Bangalore and Bengaluru. It sorts this sample by most matched requirements, then fewest missing. Related evidence is never counted as confirmed. A short or poorly parsed posting can rank misleadingly. Inspect the actual requirements.
+3. Review the suggested posting. Type **next** for another, or choose **Queue and analyze** to save it. **Continue** opens the corresponding hosted application. Click the extension icon on that tab for temporary access, then continue. Sign in or finish verification yourself when prompted.
+4. Inspect suggestions and choose what to share. **scan** reads the current step again. **Help me answer** opens the first supported unanswered screening question with evidence and any related drafts. Edit and approve through the existing editor. Use the website's Next button. **review** checks the final form and identifies detected missing fields. Check your answers, file and destination yourself. Submit personally. Confirm the outcome as described below.
+5. Use **Pause** to stop scheduling further steps. An in-flight read may finish. **Resume** or **Continue** rechecks state. **open** explicitly opens the form again. **retry** rechecks the current step after a failure. **forget** clears the assistant's task while leaving saved jobs and watches intact. A new goal replaces the current task. Keep just one panel open for this workflow.
+
+The panel runs the loop while open. After closure or restart, re-pair if needed and continue. The assistant persists the structured role, place, up to three public URLs, shortlist position, phase, pause flag and last 16 timestamped progress messages (including counts) in Chrome local storage. They survive disconnect. Clear them before sharing a browser profile. It does not save page contents, answers, files, credentials or raw chat in that task. The queue remains authoritative for application status. The assistant never resends an interrupted write. Reconcile uncertain outcomes on the site before proceeding.
+
+### Engineering choices
+
+The planner in `extension/agent.js` turns user input into a limited set of actions. It reads public posting metadata, calls an authenticated read-only assessment endpoint and uses the existing queue, form detector, profile, screening and confirmation tools. Posting text is data only. The matching service can use the existing local semantic retriever. Deterministic title and location filtering works without a model. Only transient network failures, timeouts and server errors on shortlist reads can trigger one automatic retry. Rate limits, permission checks, assessment failures, writes and submissions receive none.
+
+- [LangGraph JS](https://docs.langchain.com/oss/javascript/langgraph/overview) offers durable graphs and human intervention. [XState](https://stately.ai/docs/persistence) supports persisted actor snapshots. Both are plausible if parallel tasks or long-running services become necessary. This sequential extension loop uses plain JavaScript and Chrome storage, adding no framework runtime, new browser permission or model service. This comparison is architectural. Neither framework was benchmarked on the laptop.
+- The [existing CPU evaluation](07-m4.md) on 8 GB Windows ARM64 measured Qwen3 0.6B, 1.7B and 4B at 971, 1,376 and 2,698 MiB peak. They correctly withheld answers on 0, 4 and 4 of six insufficient-evidence prompts. Those are answer tests, not planner accuracy. No model controls browser actions. [MiniLM](03-m0.md) remains a retrieval aid. A later local or remote planner could propose structured actions behind the same consent and verification checks. No hosted planner or background cloud execution is enabled.
+- The detector combines native form semantics, visible labels, ARIA name references and narrowly scoped groups. It can borrow a recognized ARIA group name for one otherwise unlabelled control. Descriptions can veto sensitive suggestions. It uses [temporary active-tab access](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab). A full accessibility tree via [Chrome debugger](https://developer.chrome.com/docs/extensions/reference/api/debugger) would broaden access. Screenshot-based interpretation adds private pixels and uncertain coordinate mapping. Neither is implemented. Unsupported widgets stay manual.
+
 ## Try one application
 
 1. Start ApplyPilot as described in the README. Unlock the workspace and import a text PDF or DOCX with Docker Desktop running. Review each record against the source, combine adjacent fragments when appropriate and approve only accurate evidence. Check dates, promotions and current employers. Conflicting current values stay blank in autofill.
@@ -47,6 +67,12 @@ Choose **Queue and analyze**. Use **Open job** to return in your normal Chrome p
 - Keep the server on loopback. Public board adapters run in Chrome, and the worker handles workspace requests through the same backend used by the dashboard. A future hosted deployment would need authenticated HTTPS, account isolation, consent for remote storage and a reviewed extension distribution. No cloud endpoint or store release is enabled.
 
 ## Validation scope
+
+### Goal loop
+
+- Read-only public check in Chrome 159. The example Bengaluru goal matched one of 38 listings on Truecaller's Greenhouse board and none of 35 on Entrata's Lever feed. [Senior Software Engineer, Backend](https://job-boards.greenhouse.io/truecaller/jobs/8497725#app) opened with HTTP 200. The detector recognized first name, last name, email, phone, LinkedIn and website. Inspection identified the resume input. No user evidence, uploads, form writes or submissions were used on live sites. Availability changes.
+- In Chromium 158, the controlled Greenhouse test used the full example goal with Bangalore as the listing location, paused the task, reloaded the panel and resumed. The Lever test omitted the location, then supplied Delhi. Both used the real local backend, simulated public APIs and test-only hosted pages. Both opened the selected application, stopped on a password field, scanned again, verified selected values, retrieved a previously approved answer through **Help me answer**, checked an attachment and requested review. Each tracker update followed a simulated submission and receipt. The test checked the task record for synthetic private strings. The fixture uses test-only site access, so this does not test production toolbar approval.
+- Run `node tests/agent.mjs` for command parsing, aliases, duplicate exclusion, shortlist ranking, transient failures, rate limits and pause. The extension suite also checks one labelled ARIA group, a conflicting multi-input group and a sensitive description. These checks cannot establish general comprehension of unfamiliar layouts.
 
 ### Repeat-entry measurement
 

@@ -1,4 +1,5 @@
 import { boardLink, postings, monitor, jobUrl, pastedJob } from "./boards.js";
+import { mountAgent } from "./agent.js";
 let active;
 const $ = (id) => document.getElementById(id);
 let preview, index, sources, limit;
@@ -27,6 +28,7 @@ async function send(action, extra = {}) {
 }
 async function run(fn) {
   message("Working locally…");
+  $("agent").inert = true;
   document.querySelector("main").inert = true;
   try {
     await fn();
@@ -34,6 +36,7 @@ async function run(fn) {
   } catch (e) {
     message(e.message, true);
   } finally {
+    $("agent").inert = false;
     document.querySelector("main").inert = false;
   }
 }
@@ -57,6 +60,7 @@ async function state() {
   $("queue").hidden = !(data.connected && data.queue);
   $("assist").hidden = false;
   $("pendingReceipt").hidden = $("finish").hidden = true;
+  await assistant.restore(!$("queue").hidden);
   if (!$("queue").hidden) await refreshQueue();
 }
 let profileData;
@@ -358,6 +362,28 @@ async function scan(work = {}) {
   }
   $("preview").hidden = false;
   count();
+  const ready = data.values.filter((v) => v.value).length;
+  const questions = data.controls.filter(
+    (c, i) => c.field === "question" && !data.values[i].value,
+  ).length;
+  const gaps = data.controls.filter(
+    (c, i) => c.field && c.field !== "question" && !data.values[i].value,
+  ).length;
+  await assistant.observe(
+    ready +
+      " suggestions, " +
+      gaps +
+      " unresolved fields, " +
+      questions +
+      " screening questions. " +
+      (ready
+        ? "Check and fill selected values below."
+        : questions
+          ? "Type answer or choose Prepare answer below."
+          : "Check the page manually or type review."),
+    "browser",
+  );
+  return data;
 }
 click("scan", scan);
 click("fill", async () => {
@@ -369,6 +395,17 @@ click("fill", async () => {
     .forEach((el) => (el.disabled = true));
   $("fill").disabled = true;
   message("Review the form. Scan again for new fields.");
+  const confirmed = Object.values(results).filter((x) => x === "Filled").length;
+  await assistant.observe(
+    confirmed +
+      " of " +
+      choices().length +
+      " selected fields verified. " +
+      (confirmed === choices().length
+        ? "Continue on the next step or type review."
+        : "Check skipped fields and rescan. No automatic retry."),
+    "browser",
+  );
 });
 click("undo", async () => {
   const r = await send("undo");
@@ -376,6 +413,7 @@ click("undo", async () => {
   message("Reverted " + r.undone + " fields.");
 });
 function editing(value) {
+  $("agent").hidden = value || $("queue").hidden;
   $("connected").hidden = value;
   $("editor").hidden = !value;
   window.scrollTo(0, 0);
@@ -675,6 +713,10 @@ click("saveJob", async () => {
   $("candidate").hidden = true;
   await refreshQueue(saved.id);
   $("analysis").open = true;
+  await assistant.observe(
+    "Queued and analyzed. Continue to open the application form.",
+    "queue",
+  );
 });
 click("openForm", async () => {
   const ref = boardLink(active.url);
@@ -694,6 +736,16 @@ async function progress(action, confirmed = false) {
     });
   const job = await send("progress", { body });
   await refreshQueue(job.id);
+  if (job.state === "Applied")
+    await assistant.observe(
+      "Submission confirmation recorded. Type next for another posting.",
+      "done",
+    );
+  else if (job.state === "Awaiting receipt")
+    await assistant.observe(
+      "Submit personally on the site and verify the receipt below.",
+      "receipt",
+    );
 }
 click("pause", () => progress(active.state === "Paused" ? "resume" : "pause"));
 click("selectAll", () => {
@@ -721,9 +773,13 @@ click("attach", async () => {
   message(
     result.resume + " selected on page. Check upload status on the site.",
   );
+  await assistant.observe(
+    "File selection verified. Check upload status on site before review.",
+    "browser",
+  );
 });
 let inspected, receiptTimer;
-click("reviewPage", async () => {
+async function reviewPage() {
   $("summary").hidden = true;
   const data = await send("reviewPage");
   inspected = JSON.stringify(data);
@@ -732,12 +788,20 @@ click("reviewPage", async () => {
   for (const field of data.fields) node($("summaryFields"), "p", field);
   $("reviewed").disabled = !!data.missing.length;
   $("summary").hidden = false;
+  await assistant.observe(
+    data.missing.length
+      ? data.missing.length +
+          " fields need attention. Correct them on site and type review."
+      : "Check the actual form, then explicitly approve review below. Only you can submit.",
+    "browser",
+  );
   if (data.missing.length)
     message(
       "Resolve on the form and review again: " + data.missing.join(", "),
       true,
     );
-});
+}
+click("reviewPage", reviewPage);
 click("reviewed", async () => {
   const auto = $("autoTrack").checked;
   const data = await send("reviewPage", {
@@ -798,4 +862,13 @@ click("cancelReview", async () => {
     await progress("cancel", true);
 });
 
+const assistant = mountAgent({
+  send,
+  scan,
+  candidate,
+  select: refreshQueue,
+  review: reviewPage,
+  question: review,
+  current: () => active,
+});
 run(state);

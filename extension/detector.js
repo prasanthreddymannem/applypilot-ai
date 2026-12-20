@@ -119,7 +119,7 @@ export async function formEngine(command, payload = {}) {
     /password|passcode|salary|compensation|pay rate|ctc|visa|sponsor|authori[sz]|eligib|right to work|citizen|nationality|veteran|disab|gender|\bsex|\brace\b|ethnic|religio|pronouns|birth|\bage\b|ssn|social security|aadhaar|passport|tax id|consent|privacy|agree|certify|attest|signature|captcha|\breference|referr|emergency|manager.s|supervisor|recruiter|previous employer|confirm email|one.time|credit.card/i;
   function describe(el) {
     const radio = el.type === "radio";
-    const group = el.closest("fieldset,[role=radiogroup]");
+    const group = el.closest("fieldset,[role=radiogroup],[role=group]");
     const legend =
       group?.querySelector(":scope > legend")?.textContent?.trim() ||
       group?.getAttribute("aria-label") ||
@@ -135,6 +135,22 @@ export async function formEngine(command, payload = {}) {
       : [textLabel(el), accessible(el), el.getAttribute("aria-label")].filter(
           Boolean,
         );
+    // Some component libraries label a group rather than its sole control.
+    // Never borrow that name across siblings or over an explicit label.
+    if (
+      !radio &&
+      !labels.length &&
+      group?.matches("[role=group]") &&
+      group.querySelectorAll(
+        "input,textarea,select,[role=textbox],[role=combobox]",
+      ).length === 1 &&
+      Object.hasOwn(names, normalize(legend))
+    )
+      labels.push(legend);
+    const description = (el.getAttribute("aria-describedby") || "")
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent || "")
+      .join(" ");
     const placeholder = el.placeholder || "";
     const label = (labels.find(Boolean) || placeholder || el.name || el.type)
       .trim()
@@ -190,6 +206,7 @@ export async function formEngine(command, payload = {}) {
       el.id,
       labels,
       legend,
+      description,
       placeholder,
       auto,
       options,
@@ -206,7 +223,7 @@ export async function formEngine(command, payload = {}) {
         labels.length &&
         labels.every((l) => names[normalize(l)] === field) &&
         !sensitive.test(
-          [legend, placeholder, el.name, el.id, auto]
+          [legend, description, placeholder, el.name, el.id, auto]
             .join(" ")
             .replace(/_/g, " ")
             .replace(
@@ -218,7 +235,16 @@ export async function formEngine(command, payload = {}) {
         )
       ) &&
       sensitive.test(
-        [label, ...labels, el.name, el.id, legend, placeholder, auto]
+        [
+          label,
+          ...labels,
+          el.name,
+          el.id,
+          legend,
+          description,
+          placeholder,
+          auto,
+        ]
           .join(" ")
           .replace(/_/g, " "),
       )

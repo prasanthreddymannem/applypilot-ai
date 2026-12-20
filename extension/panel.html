@@ -7,6 +7,37 @@
   </head>
   <body>
     <header><b>↗</b> ApplyPilot <em>AI</em></header>
+    <section id="agent" hidden>
+      <div class="top">
+        <strong>Application assistant</strong
+        ><button id="hold" class="link" hidden>Pause</button>
+      </div>
+      <form id="conversation">
+        <label for="instruction">What should I help you prepare?</label>
+        <textarea
+          rows="2"
+          id="instruction"
+          maxlength="180"
+          placeholder="Find backend engineering jobs in Bengaluru"
+        ></textarea>
+        <div class="top">
+          <button id="ask">Send</button
+          ><button type="button" class="secondary" id="advance" hidden>
+            Continue
+          </button>
+        </div>
+      </form>
+      <small
+        >Search up to five watched boards using the goal instead of saved
+        filters. Role, place and progress stay in this browser. Type forget to
+        clear.</small
+      >
+      <p id="reply" role="status"></p>
+      <details id="trace">
+        <summary>Activity</summary>
+        <ol id="events"></ol>
+      </details>
+    </section>
     <main>
       <details id="discover" class="card">
         <summary>Discover jobs</summary>
@@ -118,14 +149,37 @@
           <div id="career"></div>
           <details id="newEvidence">
             <summary>Add a missing skill, degree or role</summary>
-            <label>Type<select id="kind"><option>Skill</option><option>Education</option><option>Experience</option></select></label>
-            <label>Skill, degree or job title<input id="careerTitle" maxlength="120"></label>
+            <label
+              >Type<select id="kind">
+                <option>Skill</option>
+                <option>Education</option>
+                <option>Experience</option>
+              </select></label
+            >
+            <label
+              >Skill, degree or job title<input
+                id="careerTitle"
+                maxlength="120"
+            /></label>
             <div id="careerDates" hidden>
-              <label>School or employer<input id="careerContext" maxlength="160"></label>
-              <label>Start<input id="careerStart" placeholder="YYYY or YYYY-MM"></label>
-              <label>End<input id="careerEnd" placeholder="YYYY, YYYY-MM or Present"></label>
+              <label
+                >School or employer<input id="careerContext" maxlength="160"
+              /></label>
+              <label
+                >Start<input id="careerStart" placeholder="YYYY or YYYY-MM"
+              /></label>
+              <label
+                >End<input
+                  id="careerEnd"
+                  placeholder="YYYY, YYYY-MM or Present"
+              /></label>
             </div>
-            <label>Supporting details (optional)<textarea id="careerDetails" maxlength="5000"></textarea></label>
+            <label
+              >Supporting details (optional)<textarea
+                id="careerDetails"
+                maxlength="5000"
+              ></textarea>
+            </label>
             <button id="addCareer">Verify and add shared evidence</button>
           </details>
           <label>Contact or preference<select id="detail"></select></label>

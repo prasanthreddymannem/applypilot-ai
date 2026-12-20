@@ -23,7 +23,7 @@ def resources(root):
     # Keep local notes, backups and stale build outputs outside release packages.
     yield from (
         "extension/" + name for name in
-        ("boards.js", "detector.js", "manifest.json", "panel.css", "panel.html", "panel.js", "worker.js")
+        ("agent.js", "boards.js", "detector.js", "manifest.json", "panel.css", "panel.html", "panel.js", "worker.js")
     )
     yield from ("parser/Dockerfile", "parser/parse.py", "migrations/env.py")
     yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3))

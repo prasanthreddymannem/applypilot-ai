@@ -201,3 +201,28 @@ a {
 textarea {
   resize: vertical;
 }
+#agent {
+  margin: 14px 16px 0;
+  padding: 14px;
+  background: white;
+  border: 1px solid #bddbd4;
+  border-radius: 14px;
+}
+#agent .top {
+  justify-content: space-between;
+}
+#agent #hold {
+  width: auto;
+}
+#agent #reply {
+  background: #eff8f5;
+  padding: 10px;
+  border-radius: 8px;
+  color: #114b44;
+}
+#agent ol {
+  padding-left: 20px;
+  max-height: 170px;
+  overflow: auto;
+  font-size: 12px;
+}

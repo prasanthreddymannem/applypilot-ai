@@ -182,7 +182,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
   await press("#remember");
   await press("#confirm");
   await press("#approve");
-  await panel.locator("#fields").getByText("I reverted the release.", { exact: true }).waitFor();
+  await panel
+    .locator("#fields")
+    .getByText("I reverted the release.", { exact: true })
+    .waitFor();
   await panel
     .locator("#fields .card")
     .filter({ hasText: "Describe an outage" })
@@ -274,9 +277,9 @@ sys.stdout.buffer.write(buf.getvalue())`,
     const url = origin + "/sample" + (gh ? "/jobs/42" : "/" + leverId);
     const data = gh
       ? {
-          title: "Platform Engineer",
+          title: "Senior Backend Engineer",
           company_name: "Sample",
-          location: { name: "Delhi" },
+          location: { name: "Bangalore" },
           id: 42,
           content: "&lt;p&gt;Required: Python&lt;/p&gt;",
         }
@@ -313,7 +316,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
       () => (document.querySelector("#discover").open = true),
     );
     await panel.fill("#url", url);
-    await panel.fill("#filter", "Engineer Delhi");
+    await panel.fill("#filter", gh ? "Engineer Bangalore" : "Engineer Delhi");
     await panel.click("#watch");
     await panel.locator("#results button").first().waitFor();
     if (gh) {
@@ -338,7 +341,34 @@ sys.stdout.buffer.write(buf.getvalue())`,
       await panel.locator("#results button").first().waitFor();
       console.log("Chrome alarm fired, handled 429 and recovered on retry");
     }
-    await panel.click("#results button");
+    await panel.fill(
+      "#instruction",
+      gh
+        ? "Find relevant backend engineering jobs in Bengaluru and prepare my applications."
+        : "Find system engineer roles",
+    );
+    await panel.click("#ask");
+    if (!gh) {
+      await panel
+        .locator("#reply")
+        .getByText(/Which location/)
+        .waitFor();
+      await panel.fill("#instruction", "Delhi");
+      await panel.click("#ask");
+    }
+    await panel
+      .locator("#reply")
+      .getByText(/Posting 1 of 1/)
+      .waitFor({ timeout: 30000 });
+    if (gh) {
+      await panel.click("#hold");
+      await panel.reload();
+      await panel
+        .locator("#reply")
+        .getByText(/Paused/)
+        .waitFor();
+      await panel.click("#advance");
+    }
     await panel.locator("#description").waitFor();
     assert.match(await panel.inputValue("#description"), /Required:/);
     await panel.click("#saveJob");
@@ -352,7 +382,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel.click("#pause");
     await panel.locator("#openForm").waitFor();
     const opening = browser.waitForEvent("page");
-    await panel.click("#openForm");
+    await panel.click("#advance");
     const form = await opening;
     await form.locator("textarea").waitFor();
     if (gh)
@@ -376,8 +406,11 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await form.evaluate(() =>
       document.body.insertAdjacentHTML("afterbegin", "<input type=password>"),
     );
-    await press("#scan");
-    await panel.getByText(/Complete the verification/).waitFor();
+    await press("#advance");
+    await panel
+      .locator("#reply")
+      .getByText(/Complete the verification/)
+      .waitFor();
     await form.locator("input[type=password]").evaluate((e) => e.remove());
     const step = [
       ["Address line 1", details["street address"]],
@@ -422,7 +455,11 @@ sys.stdout.buffer.write(buf.getvalue())`,
       },
       step.map(([title]) => title),
     );
-    await press("#scan");
+    await press("#advance");
+    await panel
+      .locator("#reply")
+      .getByText(/suggestions/)
+      .waitFor();
     await panel.locator("#selectAll").waitFor();
     await press("#selectAll");
     const personal = panel.locator("#fields input[data-individual]");
@@ -495,11 +532,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
           '<label>Describe an outage<textarea id="incident"></textarea></label>',
         ),
     );
-    await press("#scan");
+    await panel.evaluate(() => {
+      document.querySelector("#instruction").value = "Help me answer";
+      document.querySelector("#ask").click();
+    });
     const incident = panel
       .locator("#fields .card")
       .filter({ hasText: "Describe an outage" });
-    await incident.locator("button").evaluate((el) => el.click());
     await panel
       .getByText("Use as draft", { exact: true })
       .evaluate((el) => el.click());
@@ -517,7 +556,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await form.evaluate(
       () => (document.querySelector("#step1").hidden = false),
     );
-    await press("#reviewPage");
+    await panel.evaluate(() => {
+      document.querySelector("#instruction").value = "review";
+      document.querySelector("#ask").click();
+    });
     await panel.getByText(/Resolve on the form/).waitFor();
     await form.fill(
       gh ? question : "textarea:not(#incident)",
@@ -570,6 +612,21 @@ sys.stdout.buffer.write(buf.getvalue())`,
       await press("#record");
     }
     await panel.locator("#progress").getByText("Applied").waitFor();
+    await panel
+      .locator("#reply")
+      .getByText(/Submission confirmation recorded/)
+      .waitFor();
+    const stored = await sw.evaluate(async () =>
+      JSON.stringify((await chrome.storage.local.get("pilotTask")).pilotTask),
+    );
+    assert.doesNotMatch(
+      stored,
+      /asha@|reverted the release|sample\.pdf|Synthetic answer|Sample Lane/i,
+    );
+    console.log(
+      "Goal verified through confirmed tracker update",
+      gh ? "Greenhouse" : "Lever",
+    );
     await form.close();
     await panel.evaluate(
       () => (document.querySelector("#discover").open = true),
@@ -645,6 +702,14 @@ sys.stdout.buffer.write(buf.getvalue())`,
     assert.equal(result.results[0], "Filled");
   }
   console.log("10 controlled layouts passed");
+  await page.setContent(
+    '<span id="who">First name</span><div role="group" aria-labelledby="who"><input></div><div role="group" aria-label="City"><input><input></div><span id="reason">Reference email</span><input type=email aria-describedby="reason">',
+  );
+  const grouped = await page.evaluate(formEngine, "scan");
+  assert.deepEqual(
+    grouped.controls.map((c) => c.field),
+    ["first name", "", "", ""],
+  );
   await page.setContent('<input aria-label="First name"><input type="email">');
   const old = await page.evaluate(formEngine, "scan");
   await page.evaluate(() => {

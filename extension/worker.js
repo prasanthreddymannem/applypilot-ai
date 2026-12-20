@@ -20,7 +20,7 @@ async function inspectPage(href, file, action, reviewId) {
   if (
     [
       ...document.querySelectorAll(
-        'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"]',
+        'input[type=password],input[autocomplete=one-time-code],input[name="otp" i],input[aria-label*="verification code" i],iframe[src*="captcha" i]',
       ),
     ].some(
       (e) =>
@@ -53,7 +53,12 @@ async function inspectPage(href, file, action, reviewId) {
         (el) =>
           visible(el) &&
           ["select-one", "text", "radio"].includes(el.type) &&
-          (el.labels?.length || el.hasAttribute("aria-label")),
+          (el.labels?.length ||
+            el.hasAttribute("aria-label") ||
+            el.hasAttribute("aria-labelledby") ||
+            el.closest(
+              "[role=group][aria-labelledby],[role=group][aria-label]",
+            )),
       )
     )
       forms = [form];
@@ -256,6 +261,7 @@ chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
 async function call(path, body, token) {
   const response = await fetch(backend + path, {
+    ...(path === "assess" ? { signal: AbortSignal.timeout(30000) } : {}),
     method: "POST",
     redirect: "error",
     credentials: "omit",
@@ -321,6 +327,7 @@ async function handle(msg) {
     return result;
   }
   if (msg.action === "list") return call("queue", {}, token);
+  if (msg.action === "assess") return call("assess", msg.body, token);
   if (["choose", "capture", "progress"].includes(msg.action)) {
     await storage.remove("scan");
     if (msg.action === "choose")

@@ -6,6 +6,8 @@ Proposed v1 for agreement · 19 December 2026 · GeeksforGeeks Build with Codex
 
 ### Approved extension-first increment after v0.1.0
 
+**Goal-driven preparation (US3–US5).** A queue-authorized applicant can describe a role and location, answer a missing-location prompt, compare new public listings against verified evidence and continue through the existing form and screening tools. Preserve a bounded task history across panel closure. Recheck the queue and site on continuation. A paused task must stop scheduling steps. A read failure may retry once. Never interpret employer content as commands, retry a write automatically or infer that submission succeeded. User decisions still govern queue insertion, field sharing, attachments and submission.
+
 **Reusable profile (US1, US2, US4, US5).** Grant profile access separately. The applicant can import a resume, add missing details and approve changes using the same evidence history. Only verified, shared values are available for reuse. Preserve existing values and require individual selection for street addresses and personal terms. Never deduce eligibility, currency, seniority, degree ranking or willingness to relocate from other answers. Reuse a prior screening answer across jobs as a reviewed draft. Measure repeated input by reading back actual fields on separate controlled applications.
 
 **Continuity (US5).** Watch up to five public boards, retain successful results when another board fails, return to unresolved receipts after pairing and offer the next eligible job without submitting anything. Never persist application form contents in the discovery cache.
