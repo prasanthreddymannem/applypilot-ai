@@ -26,6 +26,8 @@ def resources(root):
         "01-understand", "02-design", "03-m0", "04-m1", "05-m2", "06-m3",
         "07-m4", "08-extension", "09-desktop", "10-testing", "11-review",
     ))
+    yield from ("docs/images/" + name + ".png" for name in
+                ("bank", "fit", "import", "reuse", "extension"))
     yield "dist/index.html"
     html = (root / "dist/index.html").read_text(encoding="utf-8")
     assets = re.findall(r'(?:src|href)="/(assets/index-[\w-]+\.(?:js|css))"', html)

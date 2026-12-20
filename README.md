@@ -1,26 +1,206 @@
 # ApplyPilot AI
 
-Keep verified career examples, compare jobs and prepare applications on your own computer. No subscription, AI key or cloud account is required.
+**Keep the evidence behind your answers. Reuse it on your next application.**
 
-## Start here
+Job seekers repeatedly type the same details, look up project outcomes and rewrite answers to slightly different questions. Weeks later, it can be hard to remember which version went to which employer.
 
-Extract the entire ZIP to a writable folder. On Windows ARM64 use the Windows ARM64 package and double-click **Start ApplyPilot.cmd**. It includes Python, the interface and MiniLM. Leave the window open while you work. To stop, press Ctrl+C in that window. Reopen the same copy next time.
+ApplyPilot is a local workspace for that entire process. Build a **Career Evidence Bank** from your resume and notes, compare a posting against verified facts, prepare answers, fill selected form fields and keep a record of what you sent.
 
-On other computers use the Starter package with Python 3.12 installed. On Windows double-click **Start ApplyPilot.cmd**. On macOS or Linux run `python3 start.py` from the extracted folder. The first run downloads Python packages. The starter includes MiniLM. If optional model dependencies are unavailable the app uses keyword matching. No generator is required.
+**Public preview** · Single user · English resumes and postings · No subscription, API key or cloud account
 
-For a Git checkout use Python 3.12 and Node.js 24. Run `python start.py` once to build the interface, set up the environment and fetch checksum-verified MiniLM assets. Later runs reuse these files. Run `python start.py --basic` to skip installing search extras. After frontend changes rebuild with `npm run build`.
+[Get started](#get-started) · [Walkthrough](#walkthrough) · [Chrome extension](#chrome-extension) · [Results](#measured-results) · [Architecture](#architecture) · [Contribute](#contribute)
 
-## First application
+![ApplyPilot Fit view for a UI Engineer role. WCAG and JavaScript are matched, screen reader testing is related, and the selected requirement links to a resume excerpt.](docs/images/fit.png)
 
-1. Create a workspace password in the browser window that opens. If needed open [ApplyPilot](http://127.0.0.1:8765) and enter the one-time setup code printed by the launcher. Keep your password safe. There is no email reset.
-2. Choose **Import resume**. Paste text for the simplest setup. File uploads use an isolated local Docker parser. Review each suggestion before importing. A verified item means you confirmed it yourself.
-3. Open **Applications**, choose **Add job**, paste a posting and review requirements. Use **Fit** to inspect evidence, **Questions** to prepare replies and **Track** to record what you actually sent.
-4. For optional Chrome autofill, see [extension instructions](docs/08-extension.md). You control each fill and submit the form yourself.
+*Screenshots come from the running Windows ARM64 build with fictional applicants, employers and a controlled local form.*
 
-The workspace is in the data folder beside the launcher. A new folder starts a separate workspace. Use Backup and restore before moving or upgrading. Exported JSON includes private text and history. Restore requires an empty workspace. Store the data folder and exports securely. The app relies on your device for disk encryption.
+## What changes on the second application?
 
-## Components
+At Meridian, you answer “How did you improve accessibility?” using a verified project story.
 
-The application uses the Apache 2.0 license. Third-party software keeps its own licensing terms. The [all-MiniLM-L6-v2 model](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) and tokenizer are Apache 2.0 assets. See LICENSE, packaged dependency notices and [model details](docs/03-m0.md).
+> I removed a keyboard trap in the booking flow and checked tab order using a screen reader.
 
-Read the [engineering review](docs/11-review.md) before distributing a build. Keep the licenses folder with each ZIP. Use a private, device-encrypted folder outside shared or synced directories. Marking evidence private or deleting it does not erase prior submission snapshots, manually copied text, migration backups or exports. Review those copies separately. A site can read filled fields before you submit.
+At Seabrook, the question becomes “How did you improve keyboard accessibility?” If you allowed reuse, ApplyPilot shows the previous answer alongside the project that supports it. Choose **Use as draft**, check that the wording still fits and approve it for the new job. A change to linked evidence makes the old answer ineligible for automatic reuse.
+
+In our [scripted comparison](docs/10-testing.md), reuse removed **90 characters of answer entry** and saved one interaction. Both applications still required review and approval. We haven't measured time saved by real applicants.
+
+![Seabrook screening question showing the previous Meridian answer, Use as draft and the verified Access audit story](docs/images/reuse.png)
+
+## Get started
+
+The portable build was tested on a **Windows ARM64 laptop with 8 GB RAM**. Other operating systems and processor architectures remain unverified. Start with pasted resume text if you want to try the workflow without Docker.
+
+### Choose an installation
+
+Check [GitHub Releases](https://github.com/prasanthreddymannem/applypilot-ai/releases) for packaged builds. If no suitable package is published, use the source instructions below. GitHub's **Download ZIP** contains source code.
+
+| If you have | What to do |
+|---|---|
+| Windows ARM64 portable ZIP | Extract **ApplyPilot-Windows-ARM64.zip** into a private, writable folder. Double-click **Start ApplyPilot.cmd**. Python, the web interface and MiniLM are included. |
+| Starter ZIP | Install Python 3.12 and extract **ApplyPilot-Starter.zip**. On Windows double-click **Start ApplyPilot.cmd**. On macOS or Linux the intended command is `python3 start.py`. First launch downloads dependencies. The interface and model files are included. |
+| Source checkout | Install Git, Python 3.12 and Node.js 24 with npm. Run the commands below with internet access for initial setup. |
+
+~~~sh
+git clone https://github.com/prasanthreddymannem/applypilot-ai.git
+cd applypilot-ai
+python start.py
+~~~
+
+Use `python3` if that is your Python 3.12 command. The launcher builds the interface, creates a virtual environment and attempts to install local search dependencies and checksum-verified model files. Use `python start.py --basic` to skip optional search setup. Keyword search works without MiniLM.
+
+### Open your workspace
+
+1. Leave the launcher window open. If the browser doesn't open, visit [ApplyPilot on this computer](http://127.0.0.1:8765) and use the one-time setup code printed in the window.
+2. Choose a password and keep it safe. There is no email reset.
+3. To stop, save your work, lock the workspace and press **Ctrl+C** in the launcher. Reopen the same folder next time. Your data lives beside the launcher in `data/`.
+
+## Walkthrough
+
+### 1. Review your resume
+
+Choose **Import resume** and paste text. For a text-based PDF or DOCX, start Docker Desktop with a **local Linux engine** and choose **Set up file import**. The first image build needs internet access. A remote Docker context would send the document to that engine.
+
+Review contact details, skills, education, employment, projects and achievements beside their source text. Correct mistakes, add missed facts and approve only the items you want to keep. **Verified** means you personally checked the information.
+
+![DOCX review showing the original email line, extracted suggestions, editable category and approval controls](docs/images/import.png)
+
+### 2. Maintain the Career Evidence Bank
+
+Add project outcomes and career stories from your own notes. Each item has a source, verification state and revision history. Edits require fresh verification. Private records stay out of matching, screening retrieval and autofill. Imported contacts start private.
+
+![Career Evidence Bank showing verified WCAG and JavaScript skills, a fictional contact and the Access audit project](docs/images/bank.png)
+
+### 3. Compare a job
+
+Open **Applications → Add job**, paste the posting and select **Extract requirements**. Check the company, role, priorities and requirement wording before **Save and compare**. The saved posting and reviewed requirements are frozen for that application.
+
+In **Fit**, select a requirement to see its original wording, explanation and supporting records. A related project can help you decide what to discuss. It does not establish a qualification. Review missing skills, dates, location and eligibility yourself. There is no overall compatibility percentage.
+
+### 4. Prepare answers and track what you sent
+
+Under **Questions**, paste a question and choose **Find evidence**. Review the suggested excerpts and earlier answers. Write or edit your response, check personal attribution and confirm the facts. Enable **Suggest on similar** only for wording you want to reuse. Personal terms need fresh answers.
+
+After you submit the employer's form yourself, use **Track** to record the stage, next action, follow-up date, resume filename and final answers. Check inserted answers against your actual submission. **History** preserves the submitted evidence revisions. Follow-ups are local records and send no messages.
+
+## Chrome extension
+
+The optional unpacked extension pairs with one saved application. Keep ApplyPilot running and unlocked.
+
+1. For contact autofill, edit only the contact records you intend to share, clear **Private** and verify the new revisions.
+2. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the **extension** folder containing manifest.json. Pin ApplyPilot AI.
+3. In ApplyPilot choose **Browser extension**, select the job and **Create pairing code**. Enter it in the extension and choose **Request pairing**.
+4. Check the extension ID against the Chrome card and confirm the employer and role. Choose **Approve extension**, then **Finish connecting** in the panel within two minutes.
+5. On the application tab, click the toolbar icon and choose **Scan current form**. Verify the site address and paired job. Select an experience for repeated work sections. Use **Prepare answer** for recognized questions, approve and rescan.
+6. Select individual fields and choose **Fill selected**. Inspect the results. **Undo unchanged fills** is available on the same document. Rescan dynamic fields, complete unsupported controls and submit manually. Disconnect or revoke access when finished.
+
+<img src="docs/images/extension.png" width="350" alt="Extension preview on a controlled local form showing two selected values and one skipped field">
+
+**Compatibility.** Tests covered ten controlled layouts, including standard text fields and supported native options. Read-only scans detected fields on three Greenhouse and three Lever forms. Live writes and submissions were not tested there. Workday returned HTTP 429 and Naukri disallowed automated access. Neither is verified. See the [field and portal matrix](docs/08-extension.md) for details.
+
+## Why evidence-based answers?
+
+MiniLM helps find relevant evidence even when a question uses different words. ApplyPilot can insert an exact excerpt or bring back approved wording for editing. It asks for clarification when evidence is insufficient. Users remain responsible for the final claim.
+
+We tested local generators with six answerable prompts and six that required an explicit unknown response. Qwen3 1.7B and 4B each handled only **four of six** unknown cases correctly. In a separate small-model check, a team saving became a personal claim. That distinction matters in an application. Generators remain experimental and neither ZIP includes one. [Model comparison and rubric](docs/07-m4.md) · [Engineering review](docs/11-review.md)
+
+## Measured results
+
+These are synthetic tests on Windows ARM64. Set A was used to investigate and repair extraction errors. Set B was held back from tuning.
+
+| Measure | Set A before fixes | Set A after fixes | Independent Set B |
+|---|---:|---:|---:|
+| Resume field precision | 91.0% | 100% | 97.9% (47/48) |
+| Resume field recall | 84.9% | 100% | 94.0% (47/50) |
+| Intended story ranked first | 35/40 | 35/40 | 19/20 |
+| Intended story in top three | 38/40 | 38/40 | 20/20 |
+
+Set A used 12 profiles rendered as both PDF and DOCX. Set B used eight new profiles, four per format. Precision measures how many suggestions were correct. Recall measures how many expected values were recovered. Retrieval scores measure the combined MiniLM and keyword pipeline.
+
+**Where it still fails**
+
+- Only seven of eight held-out work histories matched exactly. A numeric date range and skills under a “Platforms” heading caused misses. Set B didn't measure education or achievements. Scanned images need text supplied separately.
+- Four of ten unrelated questions still surfaced weak semantic suggestions on Set A. All ten requested clarification and produced no automatic starter.
+- The warm manual control completed slightly faster than reuse in automation. The test fills a whole answer in one action and cannot measure human writing time.
+- The release journey passed in stages, including restart and recovery. The subsequent review recorded 83 passing Python tests, a production build, Chrome import, extension and portable smoke checks. These results cover the tested configuration only.
+
+[Evaluation method and reproduction steps](docs/10-testing.md) · [Engineering findings and release risks](docs/11-review.md)
+
+## Architecture
+
+The web app and extension share one local backend. After setup, the core workflow runs offline on CPU. Visiting an employer's site still requires a connection.
+
+~~~mermaid
+flowchart LR
+    UI["Browser workspace<br/>React + TypeScript"] --> API["FastAPI on loopback<br/>127.0.0.1:8765"]
+    API <--> DB[("SQLite<br/>Evidence, revisions, jobs")]
+    API --> Search["Keyword rules + optional<br/>MiniLM via ONNX Runtime"]
+    API --> Parser["Optional local Docker worker<br/>pypdf + python-docx"]
+    Parser -->|Text and source locations| API
+    Ext["Chrome MV3 side panel"] <-->|Paired job| API
+    Ext -->|Selected fields only| Form["Active application form"]
+~~~
+
+The second diagram follows a fact across applications. A historical snapshot records what was used at submission time.
+
+~~~mermaid
+flowchart TD
+    Source["Resume excerpt or manual note"] --> Review["Review and verify"]
+    Review --> Bank["Current evidence revision"]
+    Bank -->|Verified and shareable| Match["Job fit and question retrieval"]
+    Match --> Draft["Editable response with sources"]
+    Draft --> Approval["Approve for this job"]
+    Approval -->|Reuse enabled and sources current| Next["Draft for another job"]
+    Next --> Draft
+    Approval -->|Confirm what was sent| History["Submission snapshot"]
+    Bank -->|Edited| Review
+~~~
+
+| Layer | Technology and responsibility |
+|---|---|
+| Workspace | React, TypeScript and Vite for resume review, job comparison and tracking |
+| Local service | Python, FastAPI, Pydantic and Uvicorn for validation, sessions and workflow rules |
+| Persistence | SQLite, SQLAlchemy and Alembic for local storage and migrations |
+| Retrieval | Keyword matching, NumPy, Hugging Face Tokenizers and quantized all-MiniLM-L6-v2 via ONNX Runtime |
+| Browser integration | Chrome Manifest V3, activeTab, scripting, session storage and side panel |
+
+[Product requirements](docs/01-understand.md) · [Design decisions](docs/02-design.md) · [Desktop packaging](docs/09-desktop.md)
+
+## Privacy and recovery
+
+- Use a private, writable folder on an encrypted device. Keep the service on loopback. ApplyPilot is designed for one owner. The workspace password controls app access. SQLite files and JSON exports rely on device protection.
+- **Backup and restore → Export backup** includes private text, revisions and job history. Protect the exported JSON. Before upgrading or moving, export and verify a restore in an empty workspace. Keep the original until you confirm your records.
+- Making a record private or deleting it does not erase old submission snapshots, copied answers, migration backups or exports. Review those separately. Complete erasure across all copies has not been verified.
+- A website can read a value as soon as it is filled. Check the destination before sharing. Pairing confirms the selected job in ApplyPilot and cannot establish that the site belongs to that employer.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Browser didn't open or port is busy | Check the launcher window and try [the local address](http://127.0.0.1:8765). Avoid starting two copies on the same port. |
+| Workspace looks empty | Check which folder you launched. Each copy has its own data directory. |
+| File import unavailable | Start the local Docker engine and run **Set up file import** for the current m2.1 image. Alternatively paste text. [Import guide](docs/05-m2.md) |
+| Only keyword search appears | For source or Starter installs, retry `python start.py` with internet access. Optional packages may be unavailable on your platform. |
+| Extension shows no suggestions | Verify sharing and approval status, reopen the toolbar icon on the form tab and rescan. Disconnect and pair again after a server restart or job change. |
+| UI changes missing after editing source | Run `npm run build` from the repository root and refresh. Reload the unpacked extension separately after extension changes. |
+
+## Contribute
+
+Read the [contributor guide](https://github.com/prasanthreddymannem/applypilot-ai/blob/main/AGENTS.md). Open an issue with the platform, steps, expected behavior and actual result. Use fictional data. Never attach a real resume, workspace, export, password or pairing code.
+
+For a pull request, start from a source checkout, run the launcher once and stop it. Add a regression test and describe what you verified. These commands use Windows PowerShell with Chrome installed and the local parser image ready.
+
+~~~powershell
+.venv\Scripts\python -m pip install -r tests/requirements.txt
+npm.cmd run build
+.venv\Scripts\python -m pytest -q
+$env:TEST_IMPORT = '1'
+node tests/browser.mjs
+npx.cmd playwright install chromium
+node tests/extension.mjs
+~~~
+
+Use controlled forms for writes. Never submit a real application during testing. Report skipped checks and keep public portal probes separate from automated regression runs.
+
+## License
+
+ApplyPilot is distributed under [Apache 2.0](LICENSE). Third-party libraries and models retain their own terms. Keep the packaged notices with redistributed builds. See [model sources and checksums](docs/03-m0.md) and the [distribution review](docs/11-review.md).
