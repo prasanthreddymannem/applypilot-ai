@@ -138,6 +138,65 @@ async function inspectPage(href, file, action, reviewId) {
   });
   if (uploads.length === 1 && !controls.includes(uploads[0]))
     controls.push(uploads[0]);
+  if (action === "nextStep") {
+    // Never press a submit control or infer navigation from page text alone.
+    const form = forms[0];
+    const buttons = [...form.querySelectorAll('button[type="button"]')].filter(
+      (el) =>
+        visible(el) &&
+        !el.disabled &&
+        el.form === form &&
+        !el.closest('[aria-disabled="true"]') &&
+        [el.innerText, el.getAttribute("aria-label")].filter(Boolean).length &&
+        [el.innerText, el.getAttribute("aria-label")]
+          .filter(Boolean)
+          .every((v) => /^(next|next step|continue)$/i.test(v.trim())),
+    );
+    const stages = [
+      ...form.querySelectorAll(
+        '[aria-current="step"],[role="progressbar"],legend,h2,h3',
+      ),
+    ]
+      .filter(visible)
+      .map((e) =>
+        (e.getAttribute("aria-valuetext") || e.innerText || "")
+          .trim()
+          .match(/^step\s+(\d+)\s+(of|\/)\s*(\d+)\b/i),
+      )
+      .filter(Boolean);
+    if (
+      buttons.length !== 1 ||
+      stages.length !== 1 ||
+      +stages[0][1] >= +stages[0][3] ||
+      controls.some(
+        (c) => !c.validity.valid || c.getAttribute("aria-invalid") === "true",
+      ) ||
+      form.querySelector('[aria-busy="true"]')
+    )
+      return { advanced: false };
+    const step = Number(stages[0][1]);
+    if (globalThis.pilotLastStep >= step) return { advanced: false };
+    globalThis.pilotLastStep = step;
+    buttons[0].click();
+    for (let i = 0; i < 16; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (location.href !== href) break;
+      const next = [
+        ...document.querySelectorAll(
+          'form [aria-current="step"],form [role="progressbar"],form legend,form h2,form h3',
+        ),
+      ]
+        .filter(visible)
+        .some((e) => {
+          const m = (e.getAttribute("aria-valuetext") || e.innerText || "")
+            .trim()
+            .match(/^step\s+(\d+)\s+(?:of|\/)\s*(\d+)\b/i);
+          return m && +m[1] === step + 1 && m[2] === stages[0][3];
+        });
+      if (next) return { advanced: true };
+    }
+    return { error: "Check the next step manually." };
+  }
   if (action === "reviewPage") {
     const snapshot = () =>
       JSON.stringify(
@@ -251,9 +310,14 @@ async function inspectPage(href, file, action, reviewId) {
               ? "entered"
               : "empty"),
     ),
+    attachable:
+      uploads.length === 1 && !uploads[0].files.length && !uploads[0].multiple,
     resume: uploads.length === 1 ? uploads[0].files[0]?.name || "" : "",
   };
 }
+import { discover, executeBatch } from "./tasks.js";
+import { taskReport } from "./agent.js";
+import { preparePage, formUrl, routine } from "./prepare.js";
 import { formEngine } from "./detector.js";
 
 const backend = "http://127.0.0.1:8765/api/v1/extension/";
@@ -293,7 +357,7 @@ async function page(tab, command, payload, documentId) {
     throw Error(injection?.result?.error || "Unable to inspect this form.");
   return injection;
 }
-async function handle(msg) {
+async function handle(msg, internal = false) {
   const storage = chrome.storage.session;
   const { token, handle, label, scan, queue, profile } =
     await storage.get(null);
@@ -320,6 +384,16 @@ async function handle(msg) {
     return {};
   }
   if (!token) throw Error("Pair with your workspace first.");
+  if (!internal && queue && msg.action === "background")
+    return runTask(msg, token);
+  if (!internal && currentRun && msg.action === "interrupt") {
+    currentRun.interrupt = msg.mode === "stop" ? "stop" : "pause";
+    return { ok: true };
+  }
+  if (!internal && currentRun && msg.action === "sync")
+    return { working: currentRun.task.message };
+  if (!internal && currentRun)
+    throw Error("A background task is running. Pause before editing.");
   if (msg.action === "sync" && queue) return call("sync", msg.body, token);
   if (msg.action === "profile") return call("profile", {}, token);
   if (msg.action === "saveProfile") {
@@ -336,10 +410,13 @@ async function handle(msg) {
       return call("queue/" + msg.application, {}, token);
     return call(msg.action, msg.body, token);
   }
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    lastFocusedWindow: true,
-  });
+  const [tab] =
+    internal && msg.boundTab != null
+      ? [await chrome.tabs.get(msg.boundTab)]
+      : await chrome.tabs.query({
+          active: true,
+          lastFocusedWindow: true,
+        });
   if (msg.boundTab != null && (!queue || tab?.id !== msg.boundTab))
     throw Error("You switched tabs. Return to the application to continue.");
   if (
@@ -352,7 +429,9 @@ async function handle(msg) {
   let inspectedDocument;
   if (
     queue &&
-    ["scan", "reviewPage", "attach", "receipt", "fill"].includes(msg.action)
+    ["scan", "reviewPage", "attach", "receipt", "fill", "nextStep"].includes(
+      msg.action,
+    )
   ) {
     const data = await call("queue", {}, token);
     const job = data.jobs.find((j) => j.id === data.active);
@@ -452,6 +531,206 @@ async function handle(msg) {
     return (await page(tab, "fill", { nonce, values }, documentId)).result;
   }
   throw Error("Unsupported request.");
+}
+// The service worker owns an approved run. The side panel is only a client.
+// Never serialize resume bytes, form values or the pairing token to disk.
+let currentRun;
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function prepareInTab({ job, file, notice, check }, send) {
+  const url = formUrl(job.url);
+  if (
+    !url ||
+    !(await chrome.permissions.contains({
+      origins: [new URL(url).origin + "/*"],
+    }))
+  )
+    throw Error("Permission required");
+  check();
+  const tab = await chrome.tabs.create({ url, active: false });
+  let ready = false;
+  for (let n = 0; n < 60; n++) {
+    check();
+    const page = await chrome.tabs.get(tab.id);
+    if (page.status === "complete" && page.url && page.url !== "about:blank") {
+      if (formUrl(page.url) !== url)
+        throw Error("Check sign-in or changed page");
+      ready = true;
+      break;
+    }
+    await delay(250);
+  }
+  if (!ready) throw Error("Check sign-in or page loading");
+  let preview,
+    uploaded = false,
+    filled = 0;
+  const tool = (action, options = {}) =>
+    send(action, {
+      application: job.id,
+      boundTab: tab.id,
+      preview,
+      ...options,
+    });
+  for (let step = 1; step <= 4; step++) {
+    check();
+    notice("Inspecting application step " + step);
+    const scan = async () => {
+      for (let pass = 0; ; pass++) {
+        try {
+          const data = await tool("scan");
+          preview = data.preview;
+          return data;
+        } catch (e) {
+          if (
+            pass >= 2 ||
+            !/No supported form|showing error page/.test(e.message)
+          )
+            throw e;
+          await delay(600);
+        }
+      }
+    };
+    const result = await preparePage({
+      check,
+      notice,
+      scan,
+      write: (indices) => tool("fill", { indices }),
+      review: () => tool("reviewPage"),
+      attach:
+        file && !uploaded
+          ? async () => {
+              if (!(await tool("reviewPage")).attachable) return;
+              check();
+              await tool("attach", { file });
+              uploaded = true;
+            }
+          : null,
+    });
+    check();
+    filled += result.filled;
+    const { missing } = result.report;
+    const fields = Array.from(
+      new Set(
+        missing
+          .map((label) => label.toLowerCase().trim())
+          .filter((f) => routine.has(f)),
+      ),
+    ).slice(0, 3);
+    if (missing.length || step === 4 || !(await tool("nextStep")).advanced)
+      return {
+        filled,
+        missing: missing.length,
+        fields,
+        unattached: !!file && !uploaded,
+      };
+    notice("Verified next page. Checking the new fields.");
+  }
+}
+
+async function runTask({ task, kind, file, panel }, token) {
+  if (currentRun || !["discover", "batch"].includes(kind))
+    throw Error("Another search is running.");
+  const run = (currentRun = { task, interrupt: "" });
+  const { watch } = await chrome.storage.local.get("watch");
+  const boards = watch ? (watch.sources || [watch]).length : 0;
+  const check = () => {
+    if (run.interrupt) throw Error("Interrupted");
+  };
+  const send = async (action, extra = {}) => {
+    check();
+    if ((await chrome.storage.session.get("token")).token !== token)
+      throw Error("Pairing changed");
+    check();
+    return handle({ action, ...extra }, true);
+  };
+  const record = async (message, phase) => {
+    check();
+    task.message = message;
+    task.phase = phase;
+    task.events = [
+      ...task.events,
+      new Date().toLocaleTimeString() + " · " + message,
+    ].slice(-16);
+    await chrome.storage.local.set({ pilotTask: task });
+  };
+  let timer,
+    reporting = false,
+    done = false;
+  async function pulse() {
+    if (reporting || done) return;
+    reporting = true;
+    try {
+      const response = await call(
+        "sync",
+        {
+          ...taskReport(task, true),
+          panel,
+          revision: crypto.randomUUID(),
+          boards,
+        },
+        token,
+      );
+      if (response.standby) run.interrupt = "pause";
+      if (["pause", "stop"].includes(response.command?.action))
+        run.interrupt = response.command.action;
+    } catch {
+      run.interrupt = "pause";
+    } finally {
+      reporting = false;
+      if (!done) timer = setTimeout(pulse, 1400);
+    }
+  }
+  let result = {};
+  try {
+    task.completedByWorker = false;
+    await pulse();
+    check();
+    if (kind === "discover")
+      result = await discover(task, { send, check, record });
+    else
+      await executeBatch(task, {
+        send,
+        file,
+        check,
+        record,
+        prepareBatch: (opts) => prepareInTab(opts, send),
+      });
+  } catch {
+    if (!run.interrupt) {
+      task.phase = "blocked";
+      task.message =
+        "Could not finish. Check the posting, network and connection before retrying.";
+    }
+  } finally {
+    done = true;
+    clearTimeout(timer);
+    try {
+      if (run.interrupt === "stop")
+        await chrome.storage.local.remove("pilotTask");
+      else {
+        if (run.interrupt) {
+          task.paused = true;
+          task.message =
+            "Paused. Check open forms and approve only remaining jobs.";
+        }
+        task.completedByWorker = true;
+        await chrome.storage.local.set({ pilotTask: task });
+      }
+      const final = run.interrupt === "stop" ? null : task;
+      await call(
+        "sync",
+        {
+          ...taskReport(final, true),
+          panel,
+          revision: crypto.randomUUID(),
+          boards,
+        },
+        token,
+      ).catch(() => {});
+    } finally {
+      currentRun = null;
+    }
+  }
+  return { ...result, task: run.interrupt === "stop" ? null : task };
 }
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (

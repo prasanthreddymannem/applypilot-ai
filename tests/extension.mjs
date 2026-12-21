@@ -15,7 +15,7 @@ await writeFile(
   worker,
   (await readFile(worker, "utf8")).replace(":8765/", ":18767/"),
 );
-for (const name of ["manifest.json", "boards.js", "panel.js"]) {
+for (const name of ["manifest.json", "boards.js", "panel.js", "tasks.js"]) {
   const path = join(ext, name);
   let source = (await readFile(path, "utf8"))
     .replaceAll("greenhouse.io", "greenhouse.test")
@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
   { stdio: ["pipe", "ignore", "pipe"] },
 );
 let browser, panel;
-try {
+checks: try {
   for await (const line of server.stderr.iterator({ destroyOnReturn: false })) {
     if (String(line).includes("Uvicorn running")) break;
     if (String(line).includes("ERROR")) throw Error(String(line));
@@ -127,6 +127,90 @@ sys.stdout.buffer.write(buf.getvalue())`,
     .nth(1)
     .waitFor({ state: "attached" });
   assert.ok(await ui.locator("select[name=job]").inputValue());
+  if (process.env.PILOT_BACKGROUND) {
+    await ui.locator("select[name=job]").selectOption("profile");
+    await ui.getByText("Create pairing code").click();
+    panel = await browser.newPage();
+    await panel.goto(new URL("panel.html", sw.url()).href);
+    await panel.fill("#code", await ui.getByTestId("pair-code").innerText());
+    await panel.click("#pair");
+    await ui.getByText("Approve extension").click();
+    await panel.waitForSelector("#jobs");
+    const dashboard = await browser.newPage();
+    await dashboard.goto("http://127.0.0.1:18767");
+    await dashboard.getByText("Chrome connected").waitFor({ timeout: 20000 });
+
+    const board = "https://job-boards.greenhouse.test";
+    const posting = {
+      id: 77,
+      title: "Developer",
+      company_name: "Example",
+      location: { name: "Delhi" },
+      content: "Required: SQL",
+    };
+    await browser.route("https://boards-api.greenhouse.test/**", (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith("/77")
+          ? posting
+          : { jobs: [posting] },
+      }),
+    );
+    await browser.route("https://api.lever.test/**", (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await browser.route(
+      (url) => url.origin === board,
+      async (route) => {
+        await route.fulfill({
+          contentType: "text/html",
+          body:
+            '<form onsubmit="window.sent=true;return false"><h2>Step 1 of 2</h2><input required aria-label="Your first name" id="first">' +
+            '<button type="button" onclick="window.firstValue=document.querySelector(&quot;#first&quot;).value; this.form.innerHTML=&quot;<h2>Step 2 of 2</h2><input required type=email><label>Resume<input type=file id=resume required></label><button>Submit</button>&quot;">Next step</button></form>',
+        });
+      },
+    );
+    await panel.fill("#instruction", board + "/sample/jobs/77");
+    await panel.click("#ask");
+    await panel.locator("#batchStart").waitFor({ timeout: 18000 });
+    const opened = browser.waitForEvent("page", { timeout: 18000 });
+    const resume = await dashboard.pdf();
+    await panel.setInputFiles("#batchFile", {
+      name: "test.pdf",
+      mimeType: "application/pdf",
+      buffer: resume,
+    });
+    await panel.click("#batchStart");
+    const tab = await opened;
+    await tab.waitForLoadState();
+    // Inactive tabs can start before Playwright attaches its request handler.
+    if (
+      await tab.evaluate(() => document.documentURI.startsWith("chrome-error:"))
+    )
+      await tab.reload();
+    await panel.close();
+    await tab.waitForFunction(
+      () =>
+        document.querySelector("input[type=email]")?.value ===
+        "asha@example.org",
+      undefined,
+      { polling: 200, timeout: 12000 },
+    );
+    await tab.waitForFunction(
+      (size) => document.querySelector("#resume")?.files[0]?.size === size,
+      resume.length,
+      { polling: 200, timeout: 10000 },
+    );
+    assert.equal(await tab.evaluate(() => window.firstValue), "Asha");
+    assert.equal(await tab.evaluate(() => !!window.sent), false);
+    await dashboard
+      .getByText(/2 fields verified/)
+      .first()
+      .waitFor({ timeout: 15000 });
+    console.log(
+      "Direct URL, background two-step preparation, attachment, readback and dashboard status passed without submission",
+    );
+    break checks;
+  }
   await ui.getByText("Create pairing code").click();
   const code = await ui.getByTestId("pair-code").innerText();
   panel = await browser.newPage();
@@ -409,8 +493,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel.locator("#progress").getByText("Paused").waitFor();
     await panel.click("#pause");
     await panel.locator("#openForm").waitFor();
-    if(gh)await dashboard.locator(".transcript").getByText(/Task restored/).last().waitFor({timeout:25000});
-    const opening = browser.waitForEvent("page",{timeout:25000});
+    if (gh)
+      await dashboard
+        .locator(".transcript")
+        .getByText(/Task restored/)
+        .last()
+        .waitFor({ timeout: 25000 });
+    const opening = browser.waitForEvent("page", { timeout: 25000 });
     if (gh) {
       await dashboard
         .getByRole("button", { name: "Open form", exact: true })

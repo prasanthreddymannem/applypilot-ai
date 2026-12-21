@@ -33,6 +33,18 @@ export async function formEngine(command, payload = {}) {
       })
       .join(" ");
   const names = {
+    "your first name": "first name",
+    "your last name": "last name",
+    "your full name": "full name",
+    "what is your full name?": "full name",
+    "your email address": "email",
+    "contact email": "email",
+    "your phone number": "phone",
+    "contact number": "phone",
+    "city of residence": "city",
+    "current city": "city",
+    "profile url on linkedin": "linkedin",
+    "link to your linkedin profile": "linkedin",
     "first name": "first name",
     "given name": "first name",
     "last name": "last name",
@@ -147,6 +159,30 @@ export async function formEngine(command, payload = {}) {
       Object.hasOwn(names, normalize(legend))
     )
       labels.push(legend);
+    // A single control with a nearby visible heading can inherit its name.
+    // Do not use this for multi-control groups or override explicit names.
+    const container = el.closest(
+      "[role=group],fieldset,[data-field],.form-group",
+    );
+    if (
+      !radio &&
+      !labels.length &&
+      container &&
+      container.querySelectorAll(
+        "input,textarea,select,[role=textbox],[role=combobox]",
+      ).length === 1
+    ) {
+      const headings = container.querySelectorAll(
+        ":scope > [role=heading],:scope > h3,:scope > h4",
+      );
+      const heading = headings[0];
+      if (
+        headings.length === 1 &&
+        visible(heading) &&
+        Object.hasOwn(names, normalize(heading.innerText))
+      )
+        labels.push(heading.innerText);
+    }
     const description = [
       el.getAttribute("aria-description"),
       ...(el.getAttribute("aria-describedby") || "")

@@ -1,4 +1,5 @@
 import { boardLink, postings, monitor, jobUrl, pastedJob } from "./boards.js";
+import { defaults } from "./tasks.js";
 import { mountAgent } from "./agent.js";
 import { registry } from "./tools.js";
 import { routine, preparePage, formUrl, routineFields } from "./prepare.js";
@@ -587,17 +588,147 @@ async function readPosting(url) {
   candidate(job);
 }
 click("capture", () => readPosting($("url").value));
+// Isolated, read-only extraction after the user grants activeTab. No page
+// scripts, arbitrary navigations or HTML are ever sent to the model.
+function readJobDocument(expected) {
+  if (
+    location.href !== expected ||
+    location.protocol !== "https:" ||
+    /(^|\.)(linkedin|naukri)\.com$/i.test(location.hostname) ||
+    document.querySelector(
+      'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]',
+    )
+  )
+    return null;
+  const visible = (e) =>
+    e?.getClientRects().length &&
+    !e.closest("[hidden],[inert],[aria-hidden=true]");
+  const text = (selector) =>
+    [...document.querySelectorAll(selector)].find(visible)?.innerText?.trim() ||
+    "";
+  const entries = [];
+  for (const s of [
+    ...document.querySelectorAll('script[type="application/ld+json"]'),
+  ].slice(0, 20)) {
+    if (s.textContent.length > 500000) continue;
+    try {
+      for (const item of [JSON.parse(s.textContent)].flat()) {
+        for (const node of [
+          item,
+          ...(Array.isArray(item?.["@graph"]) ? item["@graph"] : []),
+        ]) {
+          if ([node?.["@type"]].flat().includes("JobPosting"))
+            entries.push(node);
+        }
+      }
+    } catch {}
+  }
+  if (entries.length > 1) return null;
+  const row = entries[0] || {};
+  const role =
+    typeof row.title === "string"
+      ? row.title
+      : text('[itemprop="title"],main h1,[role=main] h1,article h1');
+  const company =
+    typeof row.hiringOrganization?.name === "string"
+      ? row.hiringOrganization.name
+      : text("[itemprop=hiringOrganization],[data-testid=company-name]");
+  const places = [row.jobLocation]
+    .flat()
+    .map((x) => x?.address)
+    .filter(Boolean)
+    .map((a) =>
+      [
+        a.addressLocality,
+        a.addressRegion,
+        a.addressCountry?.name || a.addressCountry,
+      ]
+        .filter((v) => typeof v === "string")
+        .join(", "),
+    )
+    .filter(Boolean);
+  const city =
+    places.join(" / ") ||
+    text("[itemprop=jobLocation],[data-testid=job-location]");
+  const plain = (s) =>
+    typeof s === "string"
+      ? s
+          .replace(/<[^>]*>/g, " ")
+          .replace(/&amp;/g, "&")
+          .trim()
+      : "";
+  const description =
+    plain(row.description) ||
+    text(
+      "[itemprop=description],#job-description,[data-testid=job-description],article",
+    );
+  if (!role || !description || (!entries.length && !company)) return null;
+  const posting = [
+    city && "Location: " + city,
+    description,
+    plain(row.qualifications),
+    plain(row.skills),
+    plain(row.responsibilities),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (posting.length > 30000) return null;
+  const links = [
+    ...new Set(
+      [...document.querySelectorAll("a[href]")]
+        .filter(
+          (e) =>
+            visible(e) &&
+            /^(apply|apply now|apply for this (job|position|role))$/i.test(
+              (e.getAttribute("aria-label") || e.innerText || "").trim(),
+            ),
+        )
+        .map((e) => e.href),
+    ),
+  ];
+  return {
+    role,
+    company,
+    posting,
+    url: location.origin + location.pathname,
+    apply: links.length === 1 ? links[0] : "",
+  };
+}
 click("current", async () => {
   const [tab] = await chrome.tabs.query({
     active: true,
     lastFocusedWindow: true,
   });
   const ref = boardLink(tab?.url || "");
-  if (!ref?.id)
+  if (ref?.id) return readPosting(jobUrl(ref));
+  if (
+    !tab?.url?.startsWith("https://") ||
+    /(^|\.)(linkedin|naukri)\.com$/i.test(new URL(tab.url).hostname)
+  )
     throw Error(
-      "Click the extension icon on the hosted job page or paste its public link.",
+      "Use pasted job alerts for restricted sites. For permitted sites click the extension icon on the job first.",
     );
-  await readPosting(jobUrl(ref));
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: readJobDocument,
+    args: [tab.url],
+  });
+  if (!result)
+    throw Error(
+      "No single readable posting. Check for verification or paste the job manually.",
+    );
+  const apply = boardLink(result.apply);
+  if (apply?.id) {
+    await readPosting(jobUrl(apply));
+    message(
+      "Read the linked employer application. Check the employer and role before sharing.",
+    );
+  } else {
+    candidate(result);
+    message(
+      "Check the extracted details. Apply manually on the original site.",
+    );
+  }
 });
 click("manual", () => {
   const text = $("pasted").value;
@@ -674,6 +805,89 @@ async function watchBoards(sources) {
   await monitor();
   await showResults();
 }
+// User-selected careers page. Retain board identifiers only, never page text,
+// session parameters, cookies or browsing history.
+click("searchPage", async () => {
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+  });
+  if (
+    !tab?.url?.startsWith("https://") ||
+    /(^|\.)(linkedin|naukri)\.com$/i.test(new URL(tab.url).hostname)
+  )
+    throw Error(
+      "Click the extension icon on a permitted careers page. Use pasted links for restricted portals.",
+    );
+  const [{ result: links }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    args: [tab.url],
+    func: (expected) => {
+      if (
+        location.href !== expected ||
+        document.querySelector(
+          'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]',
+        )
+      )
+        return [];
+      const links = [location.href];
+      for (const link of [
+        ...document.querySelectorAll("a[href],iframe[src]"),
+      ].slice(0, 1500)) {
+        if (
+          !link.getClientRects().length ||
+          link.closest("[hidden],[aria-hidden=true]")
+        )
+          continue;
+        const value = link.href || link.src;
+        if (
+          /^https:\/\/(?:(?:job-)?boards\.greenhouse\.io|jobs\.lever\.co)\//i.test(
+            value,
+          )
+        )
+          links.push(value.split(/[?#]/)[0]);
+      }
+      return links;
+    },
+  });
+  const feeds = new Set();
+  for (const link of links) {
+    const ref = boardLink(link);
+    if (ref)
+      feeds.add(new URL(jobUrl({ ...ref, id: "" })).origin + "/" + ref.board);
+    if (feeds.size === 5) break;
+  }
+  if (!feeds.size)
+    throw Error(
+      "No supported employer feed found. Use a posting link or paste the description.",
+    );
+  await assistant.searchSources([...feeds].map((url) => ({ url })));
+});
+click("followGoal", async () => {
+  const { pilotTask: goal, watch } = await chrome.storage.local.get([
+    "pilotTask",
+    "watch",
+  ]);
+  if (!goal?.location || goal.direct)
+    throw Error("Run a search for a role and location first.");
+  const filter = goal.role + " " + goal.location;
+  if (
+    watch &&
+    !confirm("Replace the hourly board filters with " + filter + "?")
+  )
+    return;
+  await watchBoards(
+    (goal.sources || watch?.sources || (watch ? [watch] : defaults)).map(
+      ({ url }) => ({
+        url,
+        filter,
+      }),
+    ),
+  );
+  message(
+    "Monitoring title and location hourly. Review new listings under Discover jobs.",
+  );
+});
 click("stopWatch", async () => {
   await chrome.alarms.clear("board");
   await chrome.storage.local.remove(["watch", "discovery"]);
@@ -984,7 +1198,7 @@ function validateResume(f) {
   if (!f?.size || f.size > 10485760 || !/\.(pdf|docx)$/i.test(f.name))
     throw Error("Choose a PDF or DOCX up to 10 MiB.");
 }
-async function shareResume(f) {
+async function encodeResume(f) {
   validateResume(f);
   const data = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -992,9 +1206,10 @@ async function shareResume(f) {
     reader.onerror = () => reject(Error("Choose the file again."));
     reader.readAsDataURL(f);
   });
-  const result = await send("attach", {
-    file: { name: f.name, type: f.type, data },
-  });
+  return { name: f.name, type: f.type, data };
+}
+async function shareResume(f) {
+  const result = await send("attach", { file: await encodeResume(f) });
   $("summary").hidden = true;
   message(
     result.resume + " selected on page. Check upload status on the site.",
@@ -1095,9 +1310,16 @@ const assistant = mountAgent({
   scan,
   candidate,
   select: refreshQueue,
-  prepareBatch: (options) => prepare(false, options),
-  cancelBatch: () => {
-    cancelled = true;
+  backgroundRequest: async (kind, task, file) => {
+    const encoded = file ? await encodeResume(file) : undefined;
+    const result = await send("background", {
+      kind,
+      task,
+      file: encoded,
+      panel: panelId,
+    });
+    if (kind === "batch") await refreshQueue().catch(() => {});
+    return result;
   },
   validateResume,
   review: reviewPage,
@@ -1115,13 +1337,14 @@ let previous = "",
   revision = crypto.randomUUID(),
   feedback = "",
   lastTask = "",
-  dispatching = false;
+  dispatching = false,
+  followingWorker = false;
 async function inspectSaved(id) {
   const job = (await send("list")).jobs.find((j) => j.id === id);
   if (
     !job ||
     !["Saved", "Preparing"].includes(job.state) ||
-    boardLink(job.url)?.portal !== "greenhouse" ||
+    !boardLink(job.url)?.id ||
     !formUrl(job.url)
   )
     return "Check the saved job and its status in Jobs.";
@@ -1180,6 +1403,21 @@ async function syncPanel() {
       action: "sync",
       body: { ...report, revision },
     });
+    if (response?.working !== undefined) {
+      $("reply").textContent = response.working;
+      if (!task.busy) {
+        followingWorker = true;
+        $("agent").inert = document.querySelector("main").inert = true;
+      }
+      return;
+    }
+    if (followingWorker) {
+      followingWorker = false;
+      $("agent").inert = document.querySelector("main").inert = false;
+      await assistant.restore(true);
+      await refreshQueue();
+      return;
+    }
     if (!response || response.error || response.standby) {
       delay = 4500;
       return;

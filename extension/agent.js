@@ -258,6 +258,41 @@ export async function shortlist(goal, sources, tools) {
   return { ranked, failures, excluded };
 }
 
+export function taskReport(task, running) {
+  const remaining = () => task?.batch?.filter((x) => !x.state) || [];
+  const target = () => task?.urls?.[task.index];
+  return {
+    phase: task?.phase || "idle",
+    busy: running,
+    paused: !!task?.paused,
+    candidates: remaining().length,
+    reviews: (task?.batch || [])
+      .filter(
+        (x) =>
+          x.state &&
+          (!running ||
+            x.url !== target() ||
+            !x.state.startsWith("Interrupted.")),
+      )
+      .map((x) => ({ id: x.id || "", label: x.label, step: x.state })),
+    count: task?.urls?.length || 0,
+    label: task?.label || "",
+    goal: task
+      ? [
+          task.mode,
+          task.role,
+          task.location && "in " + task.location,
+          task.skill && "with " + task.skill,
+          task.exclude && "exclude " + task.exclude,
+          task.minimum && "minimum " + task.minimum + " LPA",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "",
+    events: task?.events || [],
+    message: task?.message || "",
+  };
+}
 // One interactive task per browser profile. Only public lookup keys, phase and
 // fixed progress messages survive panel closure. Never persist page content.
 export function mountAgent({
@@ -265,8 +300,7 @@ export function mountAgent({
   scan,
   candidate,
   select,
-  prepareBatch,
-  cancelBatch,
+  backgroundRequest,
   validateResume,
   review,
   question,
@@ -324,21 +358,6 @@ export function mountAgent({
         );
     },
   });
-  // Pin the exact public posting reviewed before granting batch access.
-  async function fingerprint(job) {
-    const data = new TextEncoder().encode(
-      JSON.stringify([
-        job.url,
-        job.company,
-        job.role,
-        job.location,
-        job.posting,
-      ]),
-    );
-    return Array.from(
-      new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
-    ).join(".");
-  }
   function remaining() {
     return (task?.batch || []).filter((item) => !item.state);
   }
@@ -365,7 +384,9 @@ export function mountAgent({
       if (file) validateResume(file);
       if (
         !(await chrome.permissions.request({
-          origins: ["https://job-boards.greenhouse.io/*"],
+          origins: [
+            ...new Set(selected.map((item) => new URL(item.url).origin + "/*")),
+          ],
         }))
       )
         throw Error("Approve site access to prepare the listed applications.");
@@ -373,100 +394,7 @@ export function mountAgent({
       if (task !== run) return;
       task.paused = false;
       renderBatch();
-      for (const item of selected) {
-        check();
-        const url = item.url;
-        task.index = task.urls.indexOf(url);
-        task.label = item.label;
-        await record(
-          "Rechecking the posting and your confirmed details.",
-          "queue",
-        );
-        try {
-          const [job] = await postings(url);
-          check();
-          if (
-            !job ||
-            job.url !== url ||
-            boardLink(url)?.portal !== "greenhouse" ||
-            (await fingerprint(job)) !== item.digest ||
-            !relevant(task, job)
-          ) {
-            item.state =
-              "Posting changed or closed. Check the listing manually.";
-          } else {
-            const fit = await send("assess", { body: job });
-            check();
-            if (!constraints(task, job, fit)) {
-              item.state = "No longer meets your filters. Skipped.";
-            } else {
-              const { jobs } = await invoke("track");
-              check();
-              if (jobs.some((j) => canonical(j.url) === url)) {
-                item.state = "Already in Jobs. Check the saved application.";
-              } else {
-                // Durable barrier before capture or field sharing. Recovery
-                // never replays a write whose result was not observed.
-                item.state =
-                  "Interrupted. Check Jobs and the form before continuing manually.";
-                await record(
-                  "Saving this job before opening the form.",
-                  "queue",
-                );
-                check();
-                const saved = await send("capture", { body: job });
-                item.id = saved.id;
-                check();
-                await record("Saved. Checking the selected job.", "queue");
-                check();
-                await select(saved.id);
-                check();
-                if (
-                  !matches() ||
-                  current()?.id !== saved.id ||
-                  !["Saved", "Preparing"].includes(current().state)
-                )
-                  throw Error("Job changed");
-                await record(
-                  "Opening the application and inspecting the page.",
-                  "browser",
-                );
-                check();
-                const result = await prepareBatch({
-                  file,
-                  check,
-                  notice: (text) => {
-                    if (task === run && !stopped) task.message = text;
-                  },
-                });
-                check();
-                item.state =
-                  result.filled +
-                  " fields verified. " +
-                  (result.missing
-                    ? "Please complete " +
-                      result.missing +
-                      " missing fields in Chrome." +
-                      (result.fields.length
-                        ? " Check " + result.fields.join(", ") + "."
-                        : "")
-                    : "Please check the form and approve final review in Chrome. Only you can submit.");
-              }
-            }
-          }
-        } catch (error) {
-          check();
-          item.state = /verification|sign.in|captcha|login/i.test(error.message)
-            ? "Please complete sign-in or verification in Chrome and check this job."
-            : "Could not verify this step. Check the form and Jobs manually. No automatic retry.";
-        }
-        check();
-        await record(item.label.slice(0, 140) + " · " + item.state, "browser");
-      }
-      await record(
-        "Batch finished. Review each open form in Chrome. Nothing was submitted.",
-        "done",
-      );
+      await background("batch", file);
     } catch (error) {
       if (!stopped && task)
         await record(
@@ -484,6 +412,8 @@ export function mountAgent({
   $("batchStart").onclick = runBatch;
   function render() {
     renderBatch();
+    $("searchPage").hidden = $("followGoal").hidden =
+      running || !task?.location || !!task?.direct;
     $("agent").hidden = !enabled || !$("editor").hidden;
     $("hold").hidden = !task || task.paused;
     $("advance").hidden = !task || task.phase === "location";
@@ -517,6 +447,7 @@ export function mountAgent({
   }
   async function record(message, phase = task.phase) {
     if (!task || stopped || !enabled) return;
+    task.completedByWorker = false;
     task.phase = phase;
     task.message = message;
     task.events = [
@@ -531,7 +462,7 @@ export function mountAgent({
   }
   async function present(job, fit) {
     check();
-    if (!constraints(task, job, fit)) {
+    if (!task.direct && !constraints(task, job, fit)) {
       $("candidate").hidden = true;
       return record(
         "The listing no longer meets the goal. Type next.",
@@ -568,63 +499,23 @@ export function mountAgent({
       "posting",
     );
   }
-  async function find() {
-    const { watch } = await chrome.storage.local.get("watch");
-    if (!watch) {
-      $("discover").open = true;
-      return record(
-        "Add a public board in Discover jobs, then continue.",
-        "search",
-      );
+  let delegated = false;
+  async function background(kind, file) {
+    delegated = true;
+    try {
+      const result = await backgroundRequest(kind, task, file);
+      task = result.task;
+      stopped = !task || !!task.paused;
+      if (!stopped && result.first && task.phase === "posting") {
+        await present(result.first.job, result.first.fit);
+      }
+      render();
+    } finally {
+      delegated = false;
     }
-    await record(
-      "Search watched boards → exclude queued jobs → compare evidence → review posting.",
-      "search",
-    );
-    const { ranked, failures, excluded } = await shortlist(
-      task,
-      watch.sources || [watch],
-      {
-        list: () => invoke("track"),
-        assess: (body) => send("assess", { body }),
-        check,
-        checkpoint: (message) => record(message, "search"),
-      },
-    );
-    check();
-    if (!ranked.length)
-      return record(
-        failures
-          ? "Some boards failed. No new match from available results. Retry later."
-          : excluded
-            ? "No shortlist after preference and experience checks. Review the filters."
-            : task.minimum
-              ? "No new match with confirmed minimum pay. Listings without a clear LPA range were left out."
-              : "No new matching jobs. Try another role, location or board.",
-        "search",
-      );
-    const batch = await Promise.all(
-      ranked
-        .filter((x) => boardLink(x.url)?.portal === "greenhouse")
-        .map(async ({ job, url, fit }) => ({
-          url,
-          label: [job.company, job.role, job.location]
-            .filter(Boolean)
-            .join(" / ")
-            .slice(0, 200),
-          digest: await fingerprint(job),
-          fit: [
-            fit.matched + " matched",
-            fit.missing + " missing",
-            ...(fit.checks || []),
-          ].join(", "),
-        })),
-    );
-    check();
-    task.batch = batch;
-    task.urls = ranked.map((x) => x.url);
-    task.index = 0;
-    await present(ranked[0].job, ranked[0].fit);
+  }
+  async function find() {
+    return background("discover");
   }
   async function proceed(action) {
     if (task.phase === "receipt" && action === "next")
@@ -655,7 +546,7 @@ export function mountAgent({
         );
       const [posting] = await postings(target());
       check();
-      if (!posting || !relevant(task, posting))
+      if (!posting || (!task.direct && !relevant(task, posting)))
         return record("Listing changed or closed. Type next.", "posting");
       return present(posting, await send("assess", { body: posting }));
     }
@@ -730,10 +621,10 @@ export function mountAgent({
   }
   async function command(text) {
     if (!enabled || running) return;
-    const cmd = instruction(
-      text,
-      task?.phase === "location" ? task.role : null,
-    );
+    const url = canonical(text);
+    const cmd = url
+      ? { action: "find", role: "Linked job", direct: url }
+      : instruction(text, task?.phase === "location" ? task.role : null);
     if (cmd.action === "pause") return pause();
     if (cmd.action === "forget") {
       task = null;
@@ -781,6 +672,7 @@ export function mountAgent({
         const prior =
           task?.phase === "location" && task.role === cmd.role ? task : {};
         task = {
+          direct: cmd.direct,
           role: cmd.role,
           location: cmd.location,
           mode: cmd.mode || prior.mode,
@@ -825,14 +717,17 @@ export function mountAgent({
       }
     } finally {
       running = false;
-      renderBatch();
+      render();
       $("conversation").inert = false;
       document.querySelector("main").inert = false;
     }
   }
   async function pause() {
     if (!task) return;
-    cancelBatch();
+    if (delegated) {
+      await send("interrupt", { mode: "pause" });
+      return;
+    }
     task.paused = true;
     const pending = record("Paused. Resume to recheck the current step.");
     stopped = true;
@@ -894,43 +789,46 @@ export function mountAgent({
   };
   $("hold").onclick = pause;
   return {
-    snapshot() {
-      return {
-        phase: task?.phase || "idle",
-        busy: running,
-        paused: !!task?.paused,
-        candidates: remaining().length,
-        reviews: (task?.batch || [])
-          .filter(
-            (x) =>
-              x.state &&
-              (!running ||
-                x.url !== target() ||
-                !x.state.startsWith("Interrupted.")),
-          )
-          .map((x) => ({ id: x.id || "", label: x.label, step: x.state })),
-        count: task?.urls?.length || 0,
-        label: task?.label || "",
-        goal: task
-          ? [
-              task.mode,
-              task.role,
-              task.location && "in " + task.location,
-              task.skill && "with " + task.skill,
-              task.exclude && "exclude " + task.exclude,
-              task.minimum && "minimum " + task.minimum + " LPA",
-            ]
-              .filter(Boolean)
-              .join(" ")
-          : "",
-        events: task?.events || [],
-        message: task?.message || "",
+    async searchSources(sources) {
+      if (
+        !enabled ||
+        running ||
+        !task?.location ||
+        task.direct ||
+        !sources.length
+      )
+        throw Error("Search for a role and location first.");
+      running = true;
+      stopped = false;
+      $("candidate").hidden = true;
+      $("batchFile").value = "";
+      task = {
+        ...task,
+        sources,
+        index: 0,
+        urls: [],
+        label: "",
+        batch: [],
+        paused: false,
+        phase: "search",
       };
+      try {
+        await find();
+      } finally {
+        running = false;
+        render();
+      }
+    },
+    snapshot() {
+      return taskReport(task, running);
     },
     async dispatch(action, text) {
       if (!enabled) throw Error("Reconnect the Chrome panel.");
       if (action === "stop") {
-        cancelBatch();
+        if (delegated) {
+          await send("interrupt", { mode: "stop" });
+          return;
+        }
         stopped = true;
         task = null;
         $("candidate").hidden = true;
@@ -943,6 +841,10 @@ export function mountAgent({
         return;
       }
       if (running) throw Error("Wait for the current step.");
+      if (action === "posting")
+        return canonical(text)
+          ? command(text)
+          : "Paste a specific public Greenhouse or Lever posting link.";
       if (action === "search") {
         const cmd = instruction(
           text,
@@ -954,7 +856,7 @@ export function mountAgent({
       }
       if (!task) return "Tell me a role and location first.";
       if (action === "prepare") {
-        if (!remaining().length) return "Search for new Greenhouse jobs first.";
+        if (!remaining().length) return "Search for new jobs first.";
         renderBatch();
         $("batch").scrollIntoView();
         return "Please check the listed employers in Chrome, select an optional resume and approve the batch once.";
@@ -969,7 +871,7 @@ export function mountAgent({
           if (
             !job ||
             job.url !== target() ||
-            !relevant(task, job) ||
+            (!task.direct && !relevant(task, job)) ||
             !constraints(task, job, await send("assess", { body: job }))
           )
             return "The posting changed. Try the next match.";
@@ -995,7 +897,7 @@ export function mountAgent({
       task = connected
         ? (await chrome.storage.local.get("pilotTask")).pilotTask
         : null;
-      if (task)
+      if (task && !task.completedByWorker)
         task.message = task.paused
           ? "Paused. Resume to recheck."
           : task.phase === "location"

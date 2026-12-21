@@ -116,7 +116,7 @@ def contact_field(r):
             "phone number": "phone", "location": "current location"}.get(key, key)
 
 
-def suggestions(scan, job, rows, profile=False):
+def suggestions(scan, job, rows, profile=False, memory=()):
     fields = {}
     skills = []
     for r in rows.values():
@@ -174,6 +174,10 @@ def suggestions(scan, job, rows, profile=False):
                     options.append(
                         (answer["text"], f"Approved answer · v{answer['version']}")
                     )
+            if profile and not options and not field.options and intent(field.label)[0] not in ("Personal terms", "Motivation"):
+                for question, text in memory:
+                    if normalize(question) == normalize(field.label):
+                        options.append((text, "Approved reusable answer"))
         distinct = {v: s for v, s in options}
         reason = "Multiple verified values" if distinct else "No verified value"
         value = source = ""
@@ -224,7 +228,7 @@ class PanelReport(BaseModel):
 class AgentCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: UUID
-    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue","inspect","prepare"]
+    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue","inspect","prepare","posting"]
     text: str = Field(default="",max_length=180)
 
     @model_validator(mode="after")
@@ -232,8 +236,8 @@ class AgentCommand(BaseModel):
         if self.action == "inspect":
             UUID(self.text)
             return self
-        if (self.action in ("search","board")) != bool(self.text.strip()) or (
-                self.action not in ("search","board") and self.text):
+        if (self.action in ("search","board","posting")) != bool(self.text.strip()) or (
+                self.action not in ("search","board","posting") and self.text):
             raise ValueError("Check the search or board address.")
         return self
 
@@ -283,13 +287,27 @@ def install_pairing(app, engine, api, save_profile):
 
     def context(db, grant):
         owner(db, grant)
-        job = applications(db).get(grant["application"])
+        jobs = applications(db)
+        job = jobs.get(grant["application"])
         if not job:
             raise HTTPException(404, "Paired application was removed.")
         if grant["queue"] and summary(grant["application"],job)["state"] not in ("Saved","Preparing"):
             raise HTTPException(409, "This job is paused or already tracked. Check the queue.")
         rows = evidence(db)
-        return job, rows, fingerprint([job, rows])
+        memory = []
+        if grant["profile"]:
+            eligible = available(rows)
+            employers = {j["company"].lower() for j in jobs.values() if j["company"]}
+            for key, other in jobs.items():
+                if key == grant["application"]:
+                    continue
+                for history in other.get("questions", {}).values():
+                    answer = history[-1]
+                    if (answer["approved"] and answer.get("reusable") and answer["sources"]
+                            and valid(answer, eligible) and not any(
+                                name in answer["text"].lower() for name in employers)):
+                        memory.append((answer["question"], answer["text"]))
+        return job, rows, fingerprint([job, rows, memory]), memory
 
     @app.post(api + "/pairing-codes")
     def create(body: Code, request: Request):
@@ -616,7 +634,7 @@ def install_pairing(app, engine, api, save_profile):
             grant = authorized(request)
             if grant["queue"] and str(body.application) != grant["application"]:
                 raise HTTPException(409, "Job changed. Reopen it in your queue.")
-            job, rows, stamp = context(db, grant)
+            job, rows, stamp, memory = context(db, grant)
             ident = str(uuid4())
             grant["preview"] = (ident, monotonic() + 120, stamp, body)
             work = []
@@ -631,7 +649,7 @@ def install_pairing(app, engine, api, save_profile):
                 ]
             return {
                 "preview": ident,
-                "values": suggestions(body, job, rows, grant["profile"]),
+                "values": suggestions(body, job, rows, grant["profile"], memory),
                 "work": work,
             }
 
@@ -650,7 +668,7 @@ def install_pairing(app, engine, api, save_profile):
     def fill(body: Selection, request: Request):
         with lock, engine.connect() as db:
             grant = authorized(request)
-            job, rows, stamp = context(db, grant)
+            job, rows, stamp, memory = context(db, grant)
             scan = check(grant, body.preview, stamp)
             if (
                 scan.site != body.site
@@ -659,7 +677,7 @@ def install_pairing(app, engine, api, save_profile):
             ):
                 raise HTTPException(409, "Page changed. Scan again.")
             del grant["preview"]
-            values = suggestions(scan, job, rows, grant["profile"])
+            values = suggestions(scan, job, rows, grant["profile"], memory)
             return {
                 str(i): values[i]["value"] for i in body.indices if values[i]["value"]
             }
@@ -672,7 +690,7 @@ def install_pairing(app, engine, api, save_profile):
             grant = authorized(request)
             if saving:
                 db.exec_driver_sql("BEGIN IMMEDIATE")
-            job, rows, stamp = context(db, grant)
+            job, rows, stamp, memory = context(db, grant)
             scan = check(grant, body.preview, stamp)
             if (
                 body.index >= len(scan.controls)

@@ -212,13 +212,27 @@ export function Agent({
   async function submit() {
     const value = draft.trim();
     if (!value || sending) return;
+    if (
+      /^https:\/\/(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co)\//i.test(
+        value,
+      )
+    ) {
+      try {
+        const url = new URL(value);
+        if (!p) return say("Connect the Chrome panel to read a posting.");
+        say("Read this posting", true);
+        return act("posting", url.origin + url.pathname);
+      } catch {
+        return say("Please check the job link.");
+      }
+    }
     const q = value.toLowerCase().replace(/[?!.]+$/, "");
     if (/AIza|api key|password|@|(?:\d[ -]?){9}/i.test(value)) {
       setDraft("");
       say("Keep private details in Profile and API keys in Settings.");
       return;
     }
-    say(value, true);
+    say(/^https?:\/\//i.test(value) ? "Read a job link" : value, true);
     setDraft("");
     const memory = value.match(
       /^(?:remember (?:that )?)?my (city|notice period|expected salary|work mode|country) (?:is|:)\s*(.{1,120})$/i,
@@ -311,15 +325,16 @@ export function Agent({
     if (Object.hasOwn(commands, q)) return void act(commands[q]);
     if (/^watch https:\/\//i.test(value))
       return void act("board", value.slice(6));
+
     if (/^https?:\/\//i.test(value))
       return say(
-        "For an employer board, type watch followed by its Greenhouse or Lever URL. This enables hourly checks. Add individual links under Jobs.",
+        "Open the posting and read the current tab from the panel where permitted. For LinkedIn and Naukri paste the alert in the panel and apply manually.",
       );
     const prepare = () =>
       p.candidates
         ? act("prepare")
         : say(
-            "Search for matching Greenhouse jobs first. Already saved jobs can be prepared in the Chrome queue.",
+            "Search for matching Greenhouse or Lever jobs first. Already saved jobs can be prepared in the Chrome queue.",
           );
     const inspect = () => {
       const reviews = waiting.filter((j) => j.review);
@@ -344,6 +359,11 @@ export function Agent({
           goal: p.goal,
           phase: p.phase,
           paused: p.paused,
+          candidates: p.candidates,
+          review_count: p.reviews.length,
+          verification_needed: p.reviews.some((r) =>
+            /sign-in|verification/i.test(r.step),
+          ),
         });
       } catch {
         plan = { tool: "local" };
@@ -440,7 +460,7 @@ export function Agent({
               </h1>
               <p>
                 {rows.length
-                  ? "I can search your employer boards, compare jobs with your profile and open application forms."
+                  ? "I can search public job feeds, compare jobs with your profile and open application forms."
                   : "Upload a resume and check what I found. You can add missing details together on the next screen."}
               </p>
               <div className="quickReplies">
@@ -491,7 +511,7 @@ export function Agent({
               {!!p?.candidates && !p.busy && (
                 <div className="matchCard">
                   <strong>
-                    {p.candidates} Greenhouse applications available to prepare
+                    {p.candidates} applications available to prepare
                   </strong>
                   <p>
                     In the Chrome panel, review the employers, choose an
@@ -614,8 +634,9 @@ export function Agent({
             </label>
             <small>
               Google may retain prompts and human reviewers may read them. Only
-              filtered instructions, search terms and task stage are sent. Keep
-              personal information out of chat.
+              filtered instructions, search terms, task stage, counts and
+              verification status are sent. Keep personal information out of
+              chat.
             </small>
             <small>Last 40 messages kept locally. {memoryError}</small>
             <button
@@ -678,8 +699,9 @@ export function Agent({
                   <small>{p.boards} watched boards</small>
                   {!p.boards && (
                     <p>
-                      Type <b>watch</b> followed by a public Greenhouse or Lever
-                      board URL to enable hourly checks.
+                      Using default public feeds. Type <b>watch</b> followed by
+                      a public Greenhouse or Lever board URL to enable hourly
+                      checks.
                     </p>
                   )}
                   <div className="quickReplies">
@@ -736,7 +758,8 @@ export function Agent({
                 <>
                   <p>
                     Open the ApplyPilot side panel and pair with queue access.
-                    Keep it open during searches.
+                    You can close it during active searches and approved
+                    batches.
                   </p>
                   <button onClick={() => go("pair")}>Connect extension</button>
                 </>

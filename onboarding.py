@@ -80,6 +80,9 @@ class PlanRequest(BaseModel):
     phase: Literal["idle", "search", "location", "posting", "queue",
                    "browser", "receipt", "done", "blocked"]
     paused: bool
+    candidates: int = Field(default=0, ge=0, le=3)
+    review_count: int = Field(default=0, ge=0, le=3)
+    verification_needed: bool = False
 
 
 # Only vocabulary from this fixed dictionary and explicit LPA amounts can
@@ -120,7 +123,9 @@ def propose(key, model, body):
         return " ".join(tokens)
 
     payload = {"instruction": mask(body.text), "previous_search": mask(body.goal),
-               "stage": body.phase, "paused": body.paused}
+               "stage": body.phase, "paused": body.paused,
+               "remaining_candidates": body.candidates, "pending_forms": body.review_count,
+               "manual_verification": body.verification_needed}
     specs = {
         "discover": "Search employer boards. Preserve constraints on follow-ups.",
         "prepare": "Request human approval to prepare the current shortlist.",
@@ -149,6 +154,9 @@ def propose(key, model, body):
         tool_config=types.ToolConfig(function_calling_config={"mode": "ANY"}),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         system_instruction=(
+            "For follow-ups about a pending form use inspect. If a login or verification "
+            "is needed it must be completed by the applicant. Use prepare only when "
+            "remaining_candidates is positive. "
             "Choose one function for the user's current instruction. termN symbols "
             "are opaque nouns; copy them exactly. Never guess. For a new goal "
             "including preparation choose discover first. For edits inherit all "

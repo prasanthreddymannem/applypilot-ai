@@ -37,16 +37,18 @@
         clear.</small
       >
       <section id="batch" hidden>
-        <strong>Prepare Greenhouse applications</strong>
+        <strong>Prepare listed applications</strong>
         <div id="batchJobs"></div>
         <label>Resume for these employers (optional)
           <input id="batchFile" type="file" accept=".pdf,.docx" />
         </label>
         <small>These sites may save fields and uploads as soon as they are filled.
           Share routine verified details and the selected file with the listed
-          employers. Keep the Chrome window active. You review and submit.</small>
+          employers. You can close the panel once preparation starts. You review and submit.</small>
         <button id="batchStart" type="button">Approve and prepare listed jobs</button>
       </section>
+      <button id="searchPage" class="link" hidden>Search sources linked on this careers page</button>
+      <button id="followGoal" class="link" hidden>Monitor this role and location hourly</button>
       <p id="reply" role="status"></p>
       <details id="trace">
         <summary>Activity</summary>
@@ -64,7 +66,7 @@
         /></label>
         <button id="capture">Read posting</button>
         <button class="secondary" id="current">
-          Use open Greenhouse or Lever tab
+          Read current job page where permitted
         </button>
         <label
           >Title and location keywords<input

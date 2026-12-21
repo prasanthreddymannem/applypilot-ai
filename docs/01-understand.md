@@ -1,5 +1,7 @@
 # ApplyPilot AI · Product requirements
 
+**Part D user story** Start without configuring employer feeds, import a hosted job link and close the panel during approved preparation. Stop at uncertain fields, verification or final review. Never replay an uncertain write or submit. See [browser scope](15-agent.md).
+
 **Part C user story** As an applicant I want to refine a search in chat, approve a shortlist once, and return to individual forms for missing details and final approval. Only approved Greenhouse postings may receive routine details or a selected file. Changed listings and blocked forms must leave later jobs runnable. An interrupted write requires manual inspection. Gemini planning is optional and cannot authorize sharing or submission.
 
 **Part B user story** As a returning applicant I want to confirm a detail once and search my chosen employer boards from chat. I should see the current step and job counts, pause and recover a search after reopening Chrome, save a match and open its form. Local profile questions must work with no key or extension. A disconnected panel or another login must never execute a stale command. Filling and submission keep their existing approval steps. Prepare remains hidden until implemented.

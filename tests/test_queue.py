@@ -3,6 +3,16 @@ from uuid import uuid4
 from pairing import Scan, suggestions
 
 
+def test_only_unambiguous_reusable_question_with_profile_consent():
+    question = "Describe a debugging challenge"
+    scan = Scan(site="https://example.org", nonce=uuid4(),
+                controls=[dict(field="question", label=question)])
+    memory = [(question, "I reviewed the logs.")]
+    assert not suggestions(scan, {}, {}, False, memory)[0]["value"]
+    assert suggestions(scan, {}, {}, True, memory)[0]["value"] == memory[0][1]
+    assert not suggestions(scan, {}, {}, True, memory + [(question, "Another answer")])[0]["value"]
+
+
 def test_two_current_roles_require_selection():
     rows = {str(uuid4()): dict(kind="Experience", title=title, context=company,
                                start="2022", end="Present", status="Verified",
@@ -128,7 +138,7 @@ def test_agent_commands_scoped_once_and_never_replayed(tmp_path):
                                 role="Developer", posting="Required: Java")).json()
     basic = connect(client, application=job["id"])
     report = dict(panel=str(uuid4()), revision=str(uuid4()), phase="idle",
-                  paused=False, busy=False, count=0, boards=1, goal="", label="", message="", events=[])
+                  paused=False, busy=False, count=0, boards=1, goal="", label="", message="", events=[], candidates=0, reviews=[])
     assert basic("sync", report).status_code == 403
     assert queue("sync", report).json() == {}
     assert client.get("agent").json()["panel"] == report
