@@ -74,10 +74,12 @@ const last = (j: Job) => j.events[j.events.length - 1];
 export function Jobs({
   api,
   visible,
+  target,
   creating,
   onPair,
   records,
 }: {
+  target?: string;
   visible: boolean;
   creating: boolean;
   onPair: (id: string) => void;
@@ -129,8 +131,27 @@ export function Jobs({
     setJobs(await api("applications"));
   }
   useEffect(() => {
-    void run(load);
-  }, []);
+    if (!visible) return;
+    if (!target) {
+      void run(load);
+      return;
+    }
+    if (
+      (questionDirty ||
+        trackingDirty ||
+        ((page === "New job" || page === "Review") && draft.posting)) &&
+      !confirm("Leave this job and discard unsaved changes?")
+    )
+      return;
+    void run(async () => {
+      const latest = await api("applications");
+      setJobs(latest);
+      if (!latest[target]) throw Error("This job is no longer available.");
+      setQuestionDirty(false);
+      setTrackingDirty(false);
+      await open(target, latest[target]);
+    });
+  }, [visible, target]);
   useEffect(() => {
     if (visible) window.scrollTo(0, 0);
   }, [page, visible]);
@@ -257,7 +278,7 @@ export function Jobs({
   return (
     <main className="jobs" hidden={!visible}>
       <header>
-        Workspace / Applications{" "}
+        Jobs{" "}
         {page !== "Applications" && (
           <button className="plain" disabled={busy} onClick={() => list()}>
             <ArrowLeft size={16} />

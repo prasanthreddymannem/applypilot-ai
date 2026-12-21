@@ -4,11 +4,23 @@
 
 Source checkout only. Use the local server and extension from the same checkout. The public preview predates this workflow.
 
+## My Agent
+
+1. Start the source checkout. In My Agent, try `My notice period is 30 days`, confirm, then ask `What is my notice period?`. Chat can also save city, country, expected salary and work mode. Use Profile for corrections. Confirmed details and saved jobs persist locally. Chat messages are temporary.
+2. Reload the unpacked extension after updating. Pair with queue access in the same login and keep the side panel open. Use the profile option for autofill. Wait for **Chrome connected**.
+3. If you have no boards, type `watch ` followed by a public Greenhouse or Lever employer board URL. This enables hourly checks. Stopping a search leaves scheduled checks enabled. Manage them in the panel.
+4. Try `Java jobs in Hyderabad, minimum 6 LPA` and press Start. A minimum requires a recognized, explicit LPA lower bound. Missing pay and unsupported formats can exclude otherwise relevant jobs. Omit the minimum to widen the search.
+5. Try `pause`, `resume`, `next match`, `save job` and `open form` as the search progresses. Use the panel to grant page access and review fields. Check Jobs before repeating interrupted actions. Stop clears the current search and keeps saved jobs.
+
+The dashboard polls the local server for progress. A queue-authorized panel polls for fixed commands scoped to its login, panel and task revision. Pending commands expire in six seconds and disappear on server restart. Chrome keeps the task checkpoint. A panel reload can take a few seconds to appear. No chat command submits or fills a form. Local phrase matching runs without a provider. Gemini setup tests connectivity only.
+
+The Part B browser checks used isolated profiles and controlled pages. They exercised dashboard search, pause, panel recovery, saving and opening a Greenhouse fixture. Lever was exercised through the panel. These checks establish no live employer compatibility.
+
 ## Give the assistant a goal
 
 Pair with either queue option below. Under **Discover jobs**, watch at least one public employer board. The assistant uses those same sources, with your goal replacing the scheduled keyword filters for this search. It does not change scheduled filters.
 
-1. In **Application assistant**, send “Find relevant backend engineering jobs in Bengaluru and prepare my applications.” Try “Could you shortlist hybrid backend roles around Pune with Java, exclude senior roles?” This is limited English. Check the interpreted filters. Pay ranges and alternative locations are unsupported.
+1. In **Application assistant**, send “Find relevant backend engineering jobs in Bengaluru and prepare my applications.” Try “Could you shortlist hybrid backend roles around Pune with Java, exclude senior roles?” This is limited English. Check the interpreted filters. Only simple minimum LPA filters are supported for pay. Alternative locations are unsupported.
 2. Check **Activity**. The assistant reads up to five watched boards, excludes queued URLs and assesses up to six postings to find up to three candidates. It filters by role, place and supported preferences. It can exclude a minimum experience gap based on dated verified employment, merging overlapping periods. This may exclude a suitable role if your profile is incomplete. Total employment cannot establish years with a particular technology. It prioritizes fewer unresolved checks, then more matches and fewer missing requirements. Review the posting yourself.
 3. Review the suggested posting. Type **next** for another, or choose **Queue and analyze** to save it. **Continue** opens the corresponding hosted application. Click the extension icon on that tab for temporary access, then continue. Sign in or finish verification yourself when prompted.
 4. Inspect suggestions and choose what to share. **scan** reads the current step again. **Help me answer** opens the first supported unanswered screening question with evidence and any related drafts. Edit and approve through the existing editor. Use the website's Next button. **review** checks the final form and identifies detected missing fields. Check your answers, file and destination yourself. Submit personally. Confirm the outcome as described below.

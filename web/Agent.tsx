@@ -1,0 +1,615 @@
+import { useEffect, useState, useRef } from "react";
+import {
+  ArrowUp,
+  Compass,
+  Pause,
+  Play,
+  Square,
+  Paperclip,
+  CheckCircle2,
+  ChevronRight,
+  Radio,
+} from "lucide-react";
+import "./agent.css";
+
+type Panel = {
+  phase: string;
+  revision: string;
+  label: string;
+  message: string;
+  busy: boolean;
+  paused: boolean;
+  count: number;
+  boards: number;
+  goal: string;
+  events: string[];
+};
+type Job = { id: string; label: string; state: string };
+type Status = {
+  panel: Panel | null;
+  jobs: Job[];
+  feedback: string;
+  pending: boolean;
+};
+type Row = { kind: string; title: string; context: string; status: string };
+type Props = {
+  api: (
+    path: string,
+    method?: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+  ) => Promise<any>;
+  reload: () => Promise<void>;
+  sharing: boolean;
+  rows: Row[];
+  visible: boolean;
+  needs: boolean;
+  go: (place: string, id?: string) => void;
+  notice: string;
+};
+const steps: Record<string, string> = {
+  idle: "Ready",
+  location: "Waiting for a location",
+  search: "Searching boards",
+  posting: "Review a match",
+  queue: "Saved to Jobs",
+  browser: "Application form",
+  receipt: "Verify submission",
+  done: "Search complete",
+  blocked: "Check the job",
+};
+export function Agent({
+  api,
+  rows,
+  visible,
+  needs,
+  go,
+  notice,
+  reload,
+  sharing,
+}: Props) {
+  const [fact, setFact] = useState<{ field: string; answer: string } | null>(
+    null,
+  );
+  const [undo, setUndo] = useState("");
+  async function confirmFact(remove = false) {
+    if (sending) return;
+    setSending(true);
+    try {
+      if (remove && undo) {
+        await api("evidence/" + undo, "DELETE", undefined, { "If-Match": "2" });
+        setUndo("");
+        say("Removed the last detail I saved.");
+      } else if (fact && !remove) {
+        const result = await api("interview", "POST", {
+          ...fact,
+          share: sharing,
+          confirmed: true,
+        });
+        setUndo(result.id);
+        setFact(null);
+        say("Saved your " + fact.field + " in Profile.");
+      }
+      await reload();
+    } catch (e) {
+      say(
+        e instanceof Error ? e.message : "Check your profile before retrying.",
+      );
+    } finally {
+      setSending(false);
+    }
+  }
+  const [state, setState] = useState<Status>();
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [messages, setMessages] = useState<{ mine: boolean; text: string }[]>(
+    [],
+  );
+  const chat = useRef<HTMLDivElement>(null);
+  const seen = useRef("");
+  function say(text: string, mine = false) {
+    setMessages((old) => [...old.slice(-29), { mine, text }]);
+  }
+  useEffect(() => {
+    if (!visible) return;
+    let closed = false,
+      timer: number;
+    async function refresh() {
+      try {
+        const result: Status = await api("agent");
+        if (closed) return;
+        setState(result);
+        setError("");
+        const report = result.panel;
+        if (report?.message && report.message !== seen.current) {
+          seen.current = report.message;
+          say(
+            report.message
+              .replace(
+                "Check the posting below and choose Queue and analyze, or type next.",
+                "Choose Save job or Next match.",
+              )
+              .replaceAll("workspace", "profile"),
+          );
+        }
+      } catch {
+        if (!closed) {
+          setError("Connection lost. Keep ApplyPilot running. Reconnecting…");
+          setState(undefined);
+        }
+      }
+      if (!closed) timer = window.setTimeout(refresh, 1800);
+    }
+    void refresh();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [visible]);
+  useEffect(() => {
+    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
+  }, [messages, notice, needs]);
+  const p = state?.panel;
+  const jobs = state?.jobs || [];
+  const waiting = jobs.filter((j) =>
+    ["Paused", "Awaiting receipt"].includes(j.state),
+  );
+  const active = jobs.filter((j) => j.state === "Preparing");
+  const blocked =
+    !!p &&
+    !p.paused &&
+    !p.busy &&
+    ["location", "blocked", "browser"].includes(p.phase);
+  const saved = jobs.filter((j) => j.state === "Saved");
+  const applied = jobs.filter((j) => j.state === "Applied");
+  const countText = state ? String(waiting.length + (blocked ? 1 : 0)) : "—";
+  const ready = !!p && !p.busy && !state?.pending && !sending;
+  async function act(action: string, text = "") {
+    if (!p) {
+      say(
+        "Connect the Chrome side panel with queue access, then send your goal again.",
+      );
+      return;
+    }
+    if (sending) return;
+    setSending(true);
+    try {
+      await api("agent", "POST", { revision: p.revision, action, text });
+      setState((s) => (s ? { ...s, pending: true } : s));
+      if (text) setDraft("");
+    } catch (e) {
+      say(e instanceof Error ? e.message : "Check your Chrome connection.");
+    } finally {
+      setSending(false);
+    }
+  }
+  async function submit() {
+    const value = draft.trim();
+    if (!value) return;
+    const q = value.toLowerCase().replace(/[?!.]+$/, "");
+    if (/AIza|api key|password|@|(?:\d[ -]?){9}/i.test(value)) {
+      setDraft("");
+      say("Keep private details in Profile and API keys in Settings.");
+      return;
+    }
+    say(value, true);
+    setDraft("");
+    const memory = value.match(
+      /^(?:remember (?:that )?)?my (city|notice period|expected salary|work mode|country) (?:is|:)\s*(.{1,120})$/i,
+    );
+    if (memory) {
+      setFact({ field: memory[1].toLowerCase(), answer: memory[2].trim() });
+      return;
+    }
+    if (q === "undo" && undo) return confirmFact(true);
+    if (/^(?:my )?(?:profile|settings|jobs|needs you)$/.test(q))
+      return go(q.replace(/^my /, ""));
+    if (/upload|import.*resum/.test(q)) return go("import");
+    if (/\b(?:status|progress|how many|where are we)\b/.test(q))
+      return say(
+        state
+          ? saved.length +
+              " saved, " +
+              active.length +
+              " in preparation and " +
+              applied.length +
+              " confirmed applications. " +
+              countText +
+              " need attention."
+          : "I couldn't read your jobs. Please reconnect.",
+      );
+    if (
+      /\b(my skills|skills do i have|what skills)\b/.test(q) ||
+      /^(what|show|tell|remind).*my /.test(q)
+    ) {
+      let verified: Row[];
+      try {
+        verified = (Object.values(await api("evidence")) as Row[]).filter(
+          (r) => r.status === "Verified",
+        );
+      } catch {
+        return say("I couldn’t read your profile. Reconnect and try again.");
+      }
+      const skills = verified.filter((r) => r.kind === "Skill");
+      if (/\b(my skills|skills do i have|what skills)\b/.test(q))
+        return say(
+          skills.length
+            ? "Confirmed skills · " + skills.map((r) => r.title).join(", ")
+            : "No confirmed skills yet. Import your resume to get started.",
+        );
+      const field = verified.find(
+        (r) =>
+          r.kind === "Contact" &&
+          r.context &&
+          q.includes("my " + r.context.toLowerCase()),
+      );
+      if (field && /^(what|show|tell|remind)/.test(q)) {
+        const options = verified.filter(
+          (r) => r.kind === "Contact" && r.context === field.context,
+        );
+        return say(
+          options.length === 1
+            ? field.context + " · " + field.title
+            : "I found multiple values. Check Profile before using one.",
+        );
+      }
+      return say(
+        "I don’t have a confirmed answer for that. You can add it in Complete profile.",
+      );
+    }
+    if (/\b(submit|bypass|send it|apply for me)\b/.test(q))
+      return say("You control submission. I can search and open a saved form.");
+    if (!p) {
+      setDraft(value);
+      say(
+        "Open the paired Chrome panel first. Your instruction is still in the box.",
+      );
+      return;
+    }
+    const commands: Record<string, string> = {
+      pause: "pause",
+      stop: "stop",
+      resume: "resume",
+      continue: "continue",
+      retry: "retry",
+      next: "next",
+      "next match": "next",
+      "skip this one": "next",
+      "save job": "save",
+      "save this job": "save",
+      "open form": "open",
+      "open application": "open",
+    };
+    if (Object.hasOwn(commands, q)) return void act(commands[q]);
+    if (/^watch https:\/\//i.test(value))
+      return void act("board", value.slice(6));
+    if (/^https?:\/\//i.test(value))
+      return say(
+        "For an employer board, type watch followed by its Greenhouse or Lever URL. This enables hourly checks. Add individual links under Jobs.",
+      );
+    void act("search", value);
+  }
+  function jobList(list: Job[]) {
+    return list.map((job) => (
+      <button
+        className="plain taskLink"
+        key={job.id}
+        onClick={() => go("jobs", job.id)}
+      >
+        <span>
+          {job.label}
+          <small>{job.state}</small>
+        </span>
+        <ChevronRight size={16} />
+      </button>
+    ));
+  }
+  if (!visible) return null;
+  return (
+    <main className="agentHome" hidden={!visible}>
+      <header>
+        <strong>{needs ? "Needs you" : "My Agent"}</strong>
+        <span className={p ? "online" : ""}>
+          <Radio size={16} />
+          {p ? "Chrome connected" : "Local mode"}
+        </span>
+      </header>
+      {needs ? (
+        <div className="needsPage">
+          <h1>Needs you</h1>
+          {blocked && (
+            <button className="secondary" onClick={() => go("agent")}>
+              {p?.label || "Current search"} · {p?.message}
+            </button>
+          )}
+          {!blocked && !waiting.length && state && (
+            <p>No paused jobs or outstanding receipts.</p>
+          )}
+          {jobList(waiting)}
+          {error && <p role="alert">{error}</p>}
+        </div>
+      ) : (
+        <div className="agentGrid">
+          <div className="thread">
+            <div className="transcript" ref={chat} aria-live="polite">
+              <div className="compass">
+                <Compass size={26} />
+              </div>
+              <h1>
+                {rows.length
+                  ? "What kind of job are you looking for?"
+                  : "Start with your resume"}
+              </h1>
+              <p>
+                {rows.length
+                  ? "I can search your employer boards, compare jobs with your profile and open application forms."
+                  : "Upload a resume and check what I found. You can add missing details together on the next screen."}
+              </p>
+              <div className="quickReplies">
+                {!rows.length && (
+                  <button onClick={() => go("import")}>Import resume</button>
+                )}
+                <button className="secondary" onClick={() => go("setup")}>
+                  Complete profile
+                </button>
+                <button className="secondary" onClick={() => go("gemini")}>
+                  Gemini setup · optional
+                </button>
+              </div>
+              {notice && <p className="agentLine">{notice}</p>}
+              {messages.map((m, i) => (
+                <div key={i} className={m.mine ? "userLine" : "agentLine"}>
+                  {m.text}
+                </div>
+              ))}
+              {fact ? (
+                <div className="matchCard">
+                  Remember your {fact.field} as “{fact.answer}”?{" "}
+                  {sharing
+                    ? "Available for applications."
+                    : "Private in your profile."}
+                  <div className="quickReplies">
+                    <button disabled={sending} onClick={() => confirmFact()}>
+                      Confirm and save
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={sending}
+                      onClick={() => setFact(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : undo ? (
+                <button
+                  className="plain"
+                  disabled={sending}
+                  onClick={() => confirmFact(true)}
+                >
+                  Undo last save
+                </button>
+              ) : null}
+              {p?.phase === "posting" && p.label && (
+                <div className="matchCard">
+                  <strong>{p.label}</strong>
+                  <div className="quickReplies">
+                    <button
+                      disabled={!ready || p.paused}
+                      onClick={() => act("save")}
+                    >
+                      Save job
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={!ready || p.paused}
+                      onClick={() => act("next")}
+                    >
+                      Next match
+                    </button>
+                  </div>
+                </div>
+              )}
+              {p?.phase === "queue" && (
+                <button
+                  disabled={!ready || p.paused}
+                  onClick={() => act("open")}
+                >
+                  Open form
+                </button>
+              )}
+              {p?.phase === "browser" && (
+                <p>
+                  Continue in Chrome on the employer’s tab. Review what will be
+                  shared before using Prepare.
+                </p>
+              )}
+              {state?.feedback && <p role="alert">{state.feedback}</p>}
+              {error && <p role="alert">{error}</p>}
+            </div>
+            <form
+              className="compose"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit();
+              }}
+            >
+              <button
+                type="button"
+                aria-label="Upload resume"
+                className="plain"
+                onClick={() => go("import")}
+              >
+                <Paperclip size={19} />
+              </button>
+              <textarea
+                rows={2}
+                aria-label="Message My Agent"
+                value={draft}
+                maxLength={180}
+                placeholder={
+                  p?.phase === "location"
+                    ? "Type a city or remote"
+                    : "Java jobs in Hyderabad, minimum 6 LPA"
+                }
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+              <button
+                aria-label="Send message"
+                disabled={!draft.trim() || sending}
+              >
+                <ArrowUp size={20} />
+              </button>
+            </form>
+            <small>
+              Local chat · Your search runs in the paired Chrome panel.
+            </small>
+          </div>
+          <div className="agentSide">
+            <h2>Activity</h2>
+            <div className="metrics">
+              {[
+                ["Found", p?.count ?? "—", "agent"],
+                ["Applying", state ? active.length : "—", "jobs"],
+                ["Applied", state ? applied.length : "—", "jobs"],
+                ["Needs you", countText, "needs you"],
+              ].map(([name, n, to]) => (
+                <button
+                  key={name}
+                  className="plain"
+                  onClick={() => go(String(to))}
+                >
+                  <strong>{n}</strong>
+                  {name}
+                </button>
+              ))}
+            </div>
+            <small>
+              Found counts the current shortlist. Applying counts jobs in
+              preparation.
+            </small>
+            <div className="stepCard">
+              <strong>
+                {p?.paused
+                  ? "Paused"
+                  : p?.busy
+                    ? "Working…"
+                    : p
+                      ? steps[p.phase]
+                      : state
+                        ? "Connect Chrome"
+                        : "Checking connection…"}
+              </strong>
+              {p ? (
+                <>
+                  <p>{p.label || p.goal || "Ready for a search"}</p>
+                  {p.goal && p.label && <small>{p.goal}</small>}
+                  {p.goal.includes(" LPA") && (
+                    <small>
+                      Only postings with an explicit LPA pay floor are
+                      considered. Unknown pay is excluded.
+                    </small>
+                  )}
+                  <small>{p.boards} watched boards</small>
+                  {!p.boards && (
+                    <p>
+                      Type <b>watch</b> followed by a public Greenhouse or Lever
+                      board URL to enable hourly checks.
+                    </p>
+                  )}
+                  <div className="quickReplies">
+                    <button
+                      disabled={!ready || (!draft.trim() && !p.goal)}
+                      onClick={() =>
+                        draft.trim()
+                          ? submit()
+                          : act(
+                              p.paused
+                                ? "resume"
+                                : p.phase === "search"
+                                  ? "retry"
+                                  : "continue",
+                            )
+                      }
+                    >
+                      <Play size={14} />
+                      {p.paused
+                        ? "Resume"
+                        : p.goal && !draft
+                          ? "Continue"
+                          : "Start"}
+                    </button>
+                    {p.goal && (
+                      <>
+                        <button
+                          className="secondary"
+                          disabled={p.paused || sending}
+                          onClick={() => act("pause")}
+                        >
+                          <Pause size={14} />
+                          Pause
+                        </button>
+                        <button
+                          className="secondary"
+                          disabled={sending}
+                          onClick={() => act("stop")}
+                        >
+                          <Square size={14} />
+                          Stop
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {p.goal && (
+                    <small>
+                      Stop clears this search. Saved jobs and board monitoring
+                      stay in place.
+                    </small>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>
+                    Open the ApplyPilot side panel and pair with queue access.
+                    Keep it open during searches.
+                  </p>
+                  <button onClick={() => go("pair")}>Connect extension</button>
+                </>
+              )}
+            </div>
+            {p?.events.length ? (
+              <ol>
+                {p.events
+                  .slice(-4)
+                  .reverse()
+                  .map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+              </ol>
+            ) : null}
+            <h2>Job queue</h2>
+            {jobList([...active, ...saved].slice(0, 4))}
+            {!active.length && !saved.length && state && (
+              <small>No jobs waiting.</small>
+            )}
+            <button className="plain taskLink" onClick={() => go("jobs")}>
+              <CheckCircle2 size={16} />
+              View all jobs
+            </button>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

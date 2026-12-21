@@ -320,6 +320,7 @@ async function handle(msg) {
     return {};
   }
   if (!token) throw Error("Pair with your workspace first.");
+  if (msg.action === "sync" && queue) return call("sync", msg.body, token);
   if (msg.action === "profile") return call("profile", {}, token);
   if (msg.action === "saveProfile") {
     const result = await call("profile/save", msg.body, token);

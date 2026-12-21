@@ -1,0 +1,263 @@
+.sidebar nav > button:first-child {
+  margin-bottom: 2px;
+}
+.sidebar nav small {
+  margin-top: 24px;
+}
+.agentHome {
+  background: #f4f7f7;
+  color: #18333b;
+}
+.agentHome header {
+  padding: 18px 4%;
+  height: 64px;
+}
+.agentHome header strong {
+  font-size: 16px;
+}
+.agentHome .online {
+  color: #047369;
+}
+.agentGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 32%);
+  gap: 24px;
+  padding: 26px 3.5%;
+  max-width: 1500px;
+  margin: auto;
+}
+.thread,
+.agentSide,
+.needsPage {
+  min-width: 0;
+  border: 1px solid #dae6e6;
+  border-radius: 20px;
+  background: white;
+  box-shadow: 0 4px 22px #1b464509;
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 120px);
+  min-height: 480px;
+  padding: clamp(17px, 2vw, 32px);
+  position: sticky;
+  top: 24px;
+}
+.transcript {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 6px 5px 18px;
+  overflow-wrap: anywhere;
+}
+.compass {
+  display: grid;
+  place-items: center;
+  background: #def5ee;
+  color: #047667;
+  border-radius: 15px;
+  width: 48px;
+  height: 48px;
+}
+.agentHome h1 {
+  font-size: clamp(24px, 2.15vw, 36px);
+  max-width: 22ch;
+  line-height: 1.18;
+  margin: 20px 0 12px;
+}
+.agentHome p {
+  margin: 8px 0 16px;
+  color: #526970;
+}
+.quickReplies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 14px 0 10px;
+}
+.quickReplies button {
+  font-size: 13px;
+  padding: 9px 12px;
+}
+.userLine,
+.agentLine,
+.matchCard {
+  white-space: pre-wrap;
+  width: fit-content;
+  max-width: 91%;
+  padding: 13px 16px;
+  border-radius: 14px 14px 14px 3px;
+  margin-top: 14px;
+  background: #f0f5f5;
+}
+.userLine {
+  margin-left: auto;
+  border-radius: 14px 14px 3px;
+  background: #146e65;
+  color: white;
+}
+.matchCard {
+  background: #ebfaf5;
+  border: 1px solid #b8e2d5;
+}
+.agentHome .compose {
+  border: 1px solid #bccfce;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px;
+  background: white;
+  box-shadow: 0 4px 16px #1b46450b;
+}
+.compose:focus-within {
+  border-color: #067366;
+  box-shadow: 0 0 0 3px #d8f4ec;
+}
+.compose textarea {
+  flex: 1;
+  resize: none;
+  outline: none;
+  border: 0;
+  min-height: 48px;
+  padding: 6px;
+  background: transparent;
+  line-height: 1.45;
+  font-weight: 400;
+}
+.compose button {
+  padding: 10px;
+  border-radius: 12px;
+}
+.thread > small {
+  text-align: center;
+  margin-top: 11px;
+}
+.agentHome small {
+  font-size: 12px;
+  display: block;
+  color: #547079;
+  line-height: 1.5;
+}
+.agentSide {
+  padding: 22px;
+  overflow-wrap: anywhere;
+  align-self: start;
+}
+.agentHome h2 {
+  font-size: 17px;
+  margin: 0 0 12px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.agentHome .metrics button {
+  background: #f2f7f7;
+  padding: 13px;
+  align-items: flex-start;
+  gap: 3px;
+  flex-direction: column;
+  font-size: 13px;
+  color: #405c66;
+}
+.metrics strong {
+  font-size: 24px;
+  line-height: 1.2;
+  color: #0e615a;
+}
+.agentHome .metrics button:last-child {
+  background: #fbf5e8;
+}
+.agentHome .metrics button:last-child strong {
+  color: #946525;
+}
+.stepCard {
+  margin: 20px 0;
+  padding: 18px 0;
+  border-block: 1px solid #dde7e7;
+  font-size: 14px;
+}
+.agentSide ol {
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: #426169;
+}
+.agentSide li {
+  margin: 10px 0;
+  border-left: 2px solid #8bc6b8;
+  padding-left: 10px;
+}
+.agentHome .taskLink {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  border-radius: 0;
+  padding: 12px 0;
+  gap: 8px;
+  border-bottom: 1px solid #e5eded;
+}
+.taskLink span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.needsPage {
+  max-width: 740px;
+  margin: 4% auto;
+  padding: 24px;
+}
+.setupQuestion {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+@media (max-width: 1040px) {
+  .agentGrid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+    gap: 16px;
+  }
+  .thread {
+    position: static;
+    height: 68dvh;
+  }
+  .metrics {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .agentSide {
+    padding: 16px;
+  }
+  .agentHome header {
+    height: auto;
+  }
+  .agentSide .stepCard {
+    margin: 10px 0;
+  }
+  .agentHome .metrics button {
+    padding: 9px;
+  }
+}
+@media (max-width: 520px) {
+  .metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .agentGrid {
+    padding: 10px;
+  }
+  .agentHome .compose {
+    padding: 5px;
+  }
+  .compose button {
+    padding: 6px;
+  }
+  .thread {
+    padding: 13px;
+  }
+  .agentHome h1 {
+    font-size: 24px;
+  }
+}

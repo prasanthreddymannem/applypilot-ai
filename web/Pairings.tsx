@@ -73,7 +73,7 @@ export function Pairings({
         <p>
           {contacts.length
             ? contacts.join(" · ")
-            : "To fill contact fields, verify each contact and turn off Private for values you want to use."}
+            : "Choose Yes for contact sharing in Profile setup to use your confirmed details."}
         </p>
         <button type="button" className="plain" onClick={onContacts}>
           Review contacts
@@ -91,7 +91,7 @@ export function Pairings({
               name="job"
               required
               key={Object.keys(jobs).length}
-              defaultValue={initial}
+              defaultValue={initial||"queue"}
             >
               <option value="">Choose a saved job</option>
               {Object.entries(jobs).map(([id, j]) => (
@@ -103,7 +103,7 @@ export function Pairings({
               <option value="profile">Queue + candidate profile</option>
             </select>
           </label>
-          <p>Queue access lets this extension read your job list and matches, add jobs, switch jobs and record your confirmations. Choose one job for limited access.</p>
+          <p>My Agent needs queue access to search and open forms in Chrome. It lets the extension read your job list and matches, add jobs, switch jobs and record confirmations. Choose one job for limited access without chat control.</p>
           <p>Profile access also shares verified non-private contacts, preferences, education, roles, skills and reusable question titles. Chrome can edit shared contacts and preferences and add verified skills, roles and education.</p>
           <button>Create pairing code</button>
         </>

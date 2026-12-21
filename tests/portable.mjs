@@ -64,9 +64,10 @@ try {
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(url);
-  await page.getByLabel("Workspace password").fill("fictional-password-only");
+  await page.getByLabel("Password").fill("fictional-password-only");
   assert.equal(new URL(page.url()).hash, "");
-  await click("Create workspace");
+  await click("Create profile");
+  await click("Profile");
   await click("Import resume");
   await page
     .getByLabel("Paste your resume")
@@ -93,7 +94,7 @@ try {
   await click("Insert exact excerpt");
   await click("Save draft");
   await page.getByText("Draft saved.").waitFor();
-  await click("Lock workspace");
+  await click("Lock");
   await page.getByText("Welcome back").waitFor();
   assert.deepEqual(external, []);
   console.log(

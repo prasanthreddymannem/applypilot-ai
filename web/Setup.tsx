@@ -38,6 +38,7 @@ type Gemini = {
 };
 type Row = { status: string; context: string; title: string; kind: string };
 type Props = {
+  initialTab?: string;
   policy: Policy;
   api: (
     path: string,
@@ -51,7 +52,15 @@ type Props = {
   openImport: () => void;
 };
 
-export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
+export function Setup({
+  initialTab = "Details",
+  policy,
+  api,
+  rows,
+  reload,
+  lock,
+  openImport,
+}: Props) {
   const [files, setFiles] = useState<Resume[]>([]);
   const [settings, setSettings] = useState<Gemini>();
   const [key, setKey] = useState("");
@@ -64,7 +73,10 @@ export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
   const [review, setReview] = useState(false);
   const [choice, setChoice] = useState<boolean | null>(null);
   const [remove, setRemove] = useState("");
-  const [tab, setTab] = useState("Interview");
+  const [tab, setTab] = useState(initialTab);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [confirmBatch, setConfirmBatch] = useState(false);
+  const [added, setAdded] = useState<string[]>([]);
   const aliases: Record<string, string> = {
     name: "full name",
     "email address": "email",
@@ -118,7 +130,7 @@ export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
     setSettings(await api("gemini"));
   }
   useEffect(() => {
-    void run(loadFiles);
+    void run(initialTab === "Gemini" ? loadSettings : loadFiles);
   }, []);
   async function save() {
     const result = await api("interview", "POST", {
@@ -129,7 +141,7 @@ export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
       share,
     });
     setUndo(result.id);
-    setNotice("Saved " + field + " in your bank.");
+    setNotice("Saved " + field + " in your profile.");
     advance();
     await reload();
   }
@@ -137,12 +149,12 @@ export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
     <div className="setup">
       <p>
         Import your resume first. I’ll skip contact details already in your
-        bank. You can come back whenever you like.
+        profile. You can come back whenever you like.
       </p>
       <fieldset disabled={busy}>
         <button onClick={openImport}>Import resume</button>
         <div className="switch">
-          {["Interview", "Resumes", "Gemini"].map((t) => (
+          {["Details", "Interview", "Resumes", "Gemini"].map((t) => (
             <button
               key={t}
               aria-pressed={tab === t}
@@ -161,6 +173,175 @@ export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
         </div>
         {busy && <small>Working…</small>}
         {notice && <p role="status">{notice}</p>}
+        {tab === "Details" && (
+          <>
+            <h3>Fill in the gaps</h3>
+            <p>
+              Skip anything you prefer. Add another country, skill or question
+              later in Interview. Private notes stay out of autofill.
+            </p>
+            {!confirmBatch && (
+              <ContactUse
+                policy={policy}
+                value={choice}
+                change={(v) =>
+                  void run(async () => {
+                    if (policy.labels.length) {
+                      await api("contact-use", "PUT", {
+                        enabled: v,
+                        versions: policy.versions,
+                      });
+                      await reload();
+                    }
+                    setChoice(v);
+                  })
+                }
+              />
+            )}
+            {fields.map((f) => {
+              const topicKey = f + "-topic";
+              if (confirmBatch)
+                return answers[f]?.trim() ? (
+                  <div className="reply" key={f}>
+                    <strong>
+                      {f} · {answers[topicKey]}
+                    </strong>
+                    <br />
+                    {answers[f]}
+                    <br />
+                    <small>
+                      {topics[f] ||
+                      f === "diversity preference" ||
+                      !(choice ?? policy.enabled)
+                        ? "Private"
+                        : "Available for applications"}
+                    </small>
+                  </div>
+                ) : null;
+              return (
+                <div className="setupQuestion" key={f}>
+                  <strong>{prompts[f]}</strong>
+                  {topics[f] && (
+                    <input
+                      aria-label={topics[f]}
+                      placeholder={topics[f]}
+                      maxLength={120}
+                      value={answers[topicKey] || ""}
+                      onChange={(e) =>
+                        setAnswers({ ...answers, [topicKey]: e.target.value })
+                      }
+                    />
+                  )}
+                  <input
+                    aria-label={f}
+                    placeholder={f}
+                    maxLength={topics[f] ? 5000 : 120}
+                    value={answers[f] || ""}
+                    onChange={(e) =>
+                      setAnswers({ ...answers, [f]: e.target.value })
+                    }
+                  />
+                </div>
+              );
+            })}
+            {!confirmBatch ? (
+              <button
+                disabled={!fields.some((f) => answers[f]?.trim())}
+                onClick={() => {
+                  const missing = fields.find(
+                    (f) =>
+                      topics[f] &&
+                      answers[f]?.trim() &&
+                      !answers[f + "-topic"]?.trim(),
+                  );
+                  if (missing)
+                    return setNotice(
+                      "Enter the " + topics[missing].toLowerCase() + " first.",
+                    );
+                  setNotice("");
+                  setConfirmBatch(true);
+                }}
+              >
+                Review answers
+              </button>
+            ) : (
+              <div className="actions">
+                <button
+                  onClick={() =>
+                    void run(async () => {
+                      const ids: string[] = [];
+                      try {
+                        for (const f of fields.filter((f) =>
+                          answers[f]?.trim(),
+                        )) {
+                          const { id } = await api("interview", "POST", {
+                            field: f,
+                            topic: answers[f + "-topic"] || "",
+                            answer: answers[f],
+                            confirmed: true,
+                            share:
+                              !topics[f] &&
+                              f !== "diversity preference" &&
+                              (choice ?? policy.enabled),
+                          });
+                          ids.push(id);
+                          setAnswers((old) => ({
+                            ...old,
+                            [f]: "",
+                            [f + "-topic"]: "",
+                          }));
+                        }
+                        setNotice(
+                          "Details saved. Add Gemini if you like, or close to start your search.",
+                        );
+                      } catch (e) {
+                        throw Error(
+                          ids.length +
+                            " saved. " +
+                            (e instanceof Error
+                              ? e.message
+                              : "Check the remaining answers."),
+                        );
+                      } finally {
+                        setConfirmBatch(false);
+                        setAdded((old) => [...old, ...ids]);
+                        await reload();
+                      }
+                    })
+                  }
+                >
+                  Confirm and save answers
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() => setConfirmBatch(false)}
+                >
+                  Edit
+                </button>
+              </div>
+            )}
+            {added.length > 0 && (
+              <button
+                className="secondary"
+                onClick={() =>
+                  void run(async () => {
+                    await api(
+                      "evidence/" + added[added.length - 1],
+                      "DELETE",
+                      undefined,
+                      { "If-Match": "2" },
+                    );
+                    setAdded(added.slice(0, -1));
+                    await reload();
+                    setNotice("Last detail removed.");
+                  })
+                }
+              >
+                Undo last detail
+              </button>
+            )}
+          </>
+        )}
         {tab === "Interview" && (
           <>
             {!review && (
@@ -212,7 +393,7 @@ export function Setup({ policy, api, rows, reload, lock, openImport }: Props) {
                       Save this as verified {field}
                       {share
                         ? " for use in supported applications"
-                        : " privately in your bank"}
+                        : " privately in your profile"}
                       ?
                     </p>
                     <div className="actions">

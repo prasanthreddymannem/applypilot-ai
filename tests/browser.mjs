@@ -64,16 +64,31 @@ try {
     page.getByRole("button", { name, exact: true }).click();
   const fill = (label, value) => page.getByLabel(label).fill(value);
   await fill("Setup code", String(code).trim());
-  await fill("Workspace password", "fictional-only-passphrase");
-  await click("Create workspace");
+  await fill("Password", "fictional-only-passphrase");
+  await click("Create profile");
   await page.getByText("Start with your resume").waitFor();
   await narrow("welcome-mobile");
   await click("Menu");
-  await page
-    .getByRole("button", { name: "Applications", exact: true })
-    .waitFor();
+  await page.getByRole("button", { name: "Jobs", exact: true }).waitFor();
   await click("Menu");
   await wide("welcome");
+  await fill("Message My Agent", "What is my status?");
+  await click("Send message");
+  await page.getByText(/0 saved, 0 in preparation/).waitFor();
+  await fill("Message My Agent", "My notice period is 30 days");
+  await click("Send message");
+  await click("Confirm and save");
+  await page.getByText("Saved your notice period in Profile.").waitFor();
+  await fill("Message My Agent", "What is my notice period?");
+  await click("Send message");
+  await page
+    .locator(".transcript .agentLine")
+    .filter({ hasText: /notice period.*30 days/i })
+    .last()
+    .waitFor();
+  await click("Undo last save");
+  await page.getByText("Removed the last detail I saved.").waitFor();
+  await click("Profile");
   await click("Import resume");
   await fill(
     "Paste your resume",
@@ -92,6 +107,14 @@ try {
   );
   await click("Close");
   await click("Profile setup");
+  await page
+    .getByRole("textbox", { name: "city", exact: true })
+    .fill("Bristol");
+  await click("Review answers");
+  await click("Confirm and save answers");
+  await click("Undo last detail");
+  await page.getByText("Last detail removed.").waitFor();
+  await click("Interview");
   await page.getByLabel("Interview topic").selectOption("notice period");
   await fill("Your answer", "30 days");
   await click("Review answer");
@@ -154,7 +177,7 @@ try {
         await click("Close");
         await page.getByText("Python", { exact: true }).click();
         page.once("dialog", (d) => d.accept());
-        await click("Delete evidence");
+        await click("Delete detail");
       }
     }
     await click("Profile setup");
@@ -167,47 +190,48 @@ try {
     await page.locator(".savedFile").last().waitFor();
     await click("Close");
   }
-  await click("Add evidence");
+  await click("Add detail");
   await fill("Skill name", "PostgreSQL");
   await fill("How you used", "Indexed slow queries");
   await fill("Source or", "Personal project notes");
-  await click("Save evidence");
-  await click("Verify evidence");
+  await click("Save detail");
+  await click("Confirm detail");
   await click("Withdraw verification");
   await click("Edit");
   await fill("Skill name", "Postgres");
-  await click("Save evidence");
+  await click("Save detail");
   await page.getByText("Version history").waitFor();
   assert.equal(await page.locator("details").count(), 4);
   await click("Close");
   await page.reload();
+  await click("Profile");
   await page.getByText("Postgres", { exact: true }).waitFor();
   await click("Backup and restore");
-  await fill("Workspace password", "fictional-only-passphrase");
+  await fill("Password", "fictional-only-passphrase");
   const download = page.waitForEvent("download");
   await click("Export backup");
   assert.match((await download).suggestedFilename(), /json$/);
   await page.getByText("Postgres", { exact: true }).click();
   page.once("dialog", (dialog) => dialog.accept());
-  await click("Delete evidence");
+  await click("Delete detail");
   await page.getByText("Start with your resume").waitFor();
   await click("Backup and restore");
-  await fill("Workspace password", "fictional-only-passphrase");
+  await fill("Password", "fictional-only-passphrase");
   await page
     .locator('input[type="file"]')
     .setInputFiles(await (await download).path());
   await click("Restore backup");
-  await page.getByText("Restored 1 records.").waitFor();
+  await page.getByText("Restored 1 details.").waitFor();
   await page.getByText("Postgres", { exact: true }).click();
   await page.getByText("Version history").waitFor();
   assert.equal(await page.locator("details").count(), 4);
   await click("Close");
   await page.getByText("Postgres", { exact: true }).click();
-  await click("Verify evidence");
+  await click("Confirm detail");
   await page.getByText("Version history").waitFor();
   await page.getByRole("button", { name: "Withdraw verification" }).waitFor();
   await click("Close");
-  await click("Applications");
+  await click("Jobs");
   await click("Add job");
   await fill(
     "Job description",
@@ -222,8 +246,8 @@ try {
   await narrow("fit-mobile");
   await page.getByRole("button", { name: "All jobs" }).waitFor();
   await wide("fit");
-  await page.getByRole("button", { name: /All evidence/ }).click();
-  await click("Applications");
+  await click("Profile");
+  await click("Jobs");
   assert.ok(await page.getByLabel("Used in application").first().isChecked());
   await click("Questions");
   await fill("Screening question", "Describe your Postgres work.");
@@ -249,7 +273,7 @@ try {
   await click("Save update");
   await page.getByText("Submission record").waitFor();
   await page.reload();
-  await click("Applications");
+  await click("Jobs");
   await page.getByRole("button", { name: /Software Engineer/ }).click();
   await click("History");
   await page.getByText(/backend-v2/).waitFor();
@@ -274,7 +298,7 @@ try {
     await page.getByRole("button", { name: "Copy", exact: true }).count(),
     0,
   );
-  await page.getByRole("button", { name: /All evidence/ }).click();
+  await click("Profile");
   await click("Import resume");
   await fill(
     "Paste your resume",
@@ -330,7 +354,7 @@ try {
   console.log(
     "One-save resume verified after reload. Uncertain employment excluded.",
   );
-  await click("Lock workspace");
+  await click("Lock");
   await page.getByText("Welcome back").waitFor();
   console.log("Browser workflow passed");
 } finally {

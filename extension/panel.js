@@ -652,7 +652,10 @@ async function showResults() {
   }
 }
 click("watch", async () => {
-  const ref = boardLink($("url").value);
+  return watchAddress($("url").value, $("filter").value.trim());
+});
+async function watchAddress(address, filter) {
+  const ref = boardLink(address);
   if (!ref) throw Error("Paste a Greenhouse or Lever URL.");
   const url = jobUrl({ ...ref, id: "" }).replace(/\/jobs\/$|\/$/, "");
   const { watch } = await chrome.storage.local.get("watch");
@@ -660,8 +663,8 @@ click("watch", async () => {
     (s) => s.url !== url,
   );
   if (sources.length >= 5) throw Error("Forget a board before adding another.");
-  await watchBoards([...sources, { url, filter: $("filter").value.trim() }]);
-});
+  await watchBoards([...sources, { url, filter }]);
+}
 async function watchBoards(sources) {
   await chrome.storage.local.set({
     watch: { sources, id: crypto.randomUUID() },
@@ -1079,3 +1082,95 @@ const assistant = mountAgent({
   current: () => active,
 });
 run(state);
+
+// Send only bounded task summaries, never form values, files or raw DOM.
+// Retain the panel identity on reload, but issue a new revision so an old
+// dashboard command can never resume automatically.
+const panelId = sessionStorage.getItem("pilotPanel") || crypto.randomUUID();
+sessionStorage.setItem("pilotPanel", panelId);
+let previous = "",
+  revision = crypto.randomUUID(),
+  feedback = "",
+  lastTask = "",
+  dispatching = false;
+async function syncPanel() {
+  let delay = 1400;
+  try {
+    if ($("queue").hidden) return;
+    const { watch } = await chrome.storage.local.get("watch");
+    const task = assistant.snapshot();
+    const identity = JSON.stringify(task);
+    if (identity !== lastTask) {
+      feedback = "";
+      lastTask = identity;
+    }
+    const busy =
+      dispatching ||
+      task.busy ||
+      document.querySelector("main").inert ||
+      !$("editor").hidden;
+    const report = {
+      ...task,
+      panel: panelId,
+      busy,
+      boards: watch ? (watch.sources || [watch]).length : 0,
+      message: (feedback || task.message).slice(0, 800),
+    };
+    const signature = JSON.stringify(report);
+    if (previous !== signature) {
+      previous = signature;
+      revision = crypto.randomUUID();
+    }
+    const response = await chrome.runtime.sendMessage({
+      action: "sync",
+      body: { ...report, revision },
+    });
+    if (!response || response.error || response.standby) {
+      delay = 4500;
+      return;
+    }
+    if (!response.command) return;
+    const { action, text } = response.command;
+    if (["pause", "stop"].includes(action)) {
+      if (boundTab != null) cancelled = true;
+      feedback = (await assistant.dispatch(action, "")) || "";
+      lastTask = JSON.stringify(assistant.snapshot());
+      delay = 100;
+      return;
+    }
+    if (
+      busy ||
+      JSON.stringify(assistant.snapshot()) !== identity ||
+      document.querySelector("main").inert
+    ){
+      feedback="The active step changed. Check the panel and try again.";
+      lastTask=JSON.stringify(assistant.snapshot());
+      return;
+    }
+    dispatching = true;
+    delay = 150;
+    void (async () => {
+      try {
+        feedback = "";
+        if (action === "board") {
+          await watchAddress(text, "");
+          feedback =
+            "Board added for hourly checks. Start your search when ready.";
+        } else feedback = (await assistant.dispatch(action, text)) || "";
+      } catch {
+        feedback =
+          action === "board"
+            ? "Use a public Greenhouse or Lever board URL. Check the five-board limit."
+            : "Could not finish. Check Jobs and the Chrome panel before retrying.";
+      } finally {
+        lastTask = JSON.stringify(assistant.snapshot());
+        dispatching = false;
+      }
+    })();
+  } catch {
+    delay = 4500;
+  } finally {
+    setTimeout(syncPanel, delay);
+  }
+}
+setTimeout(syncPanel, 1000);

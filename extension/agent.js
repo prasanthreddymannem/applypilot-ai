@@ -57,6 +57,19 @@ export function instruction(input, pending = null) {
       location: text.replace(/^in /, ""),
     };
   const preferences = {};
+  text = text.replace(/\bhyd\b/g, "hyderabad").replace(/\bblr\b/g, "bengaluru");
+  if (
+    !/^(?:find|show me|search for|look for) /.test(text) &&
+    /\b(?:jobs|roles) in /.test(text)
+  )
+    text = "find " + text;
+  const floor = text.match(
+    /[, ]+(?:minimum|min|nothing below|at least)\s+(\d{1,3}(?:\.\d{1,2})?)\s*lpa$/,
+  );
+  if (floor) {
+    preferences.minimum = Number(floor[1]);
+    text = text.slice(0, floor.index);
+  }
   const exclusions = text.match(
     /[, ]+(?:but )?(?:exclude|skip|avoid|no|excluding) (senior|junior|internship|management)(?: roles| jobs)?$/,
   );
@@ -134,6 +147,21 @@ export function constraints(goal, job, fit) {
     .toLowerCase()
     .replace(/on[ -]site/g, "onsite");
   if (goal.skill && !words(body).includes(goal.skill)) return false;
+  if (goal.minimum) {
+    const bands = [
+      ...body.matchAll(
+        /\b(?:salary|compensation|ctc|pay)\s*[:\-]?\s*(?:₹|inr|rs\.?)?\s*(\d{1,3}(?:\.\d+)?)\s*(?:(?:-|–|to)\s*(\d{1,3}(?:\.\d+)?)\s*)?lpa\b/g,
+      ),
+    ];
+    if (
+      !bands.length ||
+      bands.some(
+        (m) =>
+          Number(m[1]) < goal.minimum || (m[2] && Number(m[2]) < Number(m[1])),
+      )
+    )
+      return false;
+  }
   if (
     goal.mode &&
     (!words(body).includes(goal.mode.replace("-", "")) ||
@@ -316,6 +344,7 @@ export function mountAgent({
           task.location,
           task.mode,
           task.skill,
+          task.minimum && "minimum " + task.minimum + " LPA",
           task.exclude && "exclude " + task.exclude,
         ]
           .filter(Boolean)
@@ -347,6 +376,10 @@ export function mountAgent({
         "posting",
       );
     }
+    task.label = [job.company, job.role, job.location]
+      .filter(Boolean)
+      .join(" · ")
+      .slice(0, 395);
     candidate(job);
     const uncertain = fit.total - fit.matched - fit.related - fit.missing;
     const counts = fit.total
@@ -403,7 +436,9 @@ export function mountAgent({
           ? "Some boards failed. No new match from available results. Retry later."
           : excluded
             ? "No shortlist after preference and experience checks. Review the filters."
-            : "No new matching jobs. Try another role, location or board.",
+            : task.minimum
+              ? "No new match with confirmed minimum pay. Listings without a clear LPA range were left out."
+              : "No new matching jobs. Try another role, location or board.",
         "search",
       );
     task.urls = ranked.map((x) => x.url);
@@ -569,6 +604,7 @@ export function mountAgent({
           mode: cmd.mode || prior.mode,
           exclude: cmd.exclude || prior.exclude,
           skill: cmd.skill || prior.skill,
+          minimum: cmd.minimum || prior.minimum,
           phase: "search",
           urls: [],
           index: 0,
@@ -664,6 +700,85 @@ export function mountAgent({
   };
   $("hold").onclick = pause;
   return {
+    snapshot() {
+      return {
+        phase: task?.phase || "idle",
+        busy: running,
+        paused: !!task?.paused,
+        count: task?.urls?.length || 0,
+        label: task?.label || "",
+        goal: task
+          ? [
+              task.mode,
+              task.role,
+              task.location && "in " + task.location,
+              task.skill && "with " + task.skill,
+              task.exclude && "exclude " + task.exclude,
+              task.minimum && "minimum " + task.minimum + " LPA",
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : "",
+        events: task?.events || [],
+        message: task?.message || "",
+      };
+    },
+    async dispatch(action, text) {
+      if (!enabled) throw Error("Reconnect the Chrome panel.");
+      if (action === "stop") {
+        stopped = true;
+        task = null;
+        $("candidate").hidden = true;
+        await chrome.storage.local.remove("pilotTask");
+        render();
+        return "Search stopped. Saved jobs and scheduled board checks are unchanged.";
+      }
+      if (action === "pause") {
+        await pause();
+        return;
+      }
+      if (running) throw Error("Wait for the current step.");
+      if (action === "search") {
+        const cmd = instruction(
+          text,
+          task?.phase === "location" ? task.role : null,
+        );
+        if (!["find", "location"].includes(cmd.action))
+          return "Which role and location should I search? Try Java jobs in Hyderabad, minimum 6 LPA.";
+        return command(text);
+      }
+      if (!task) return "Tell me a role and location first.";
+      if (action === "save") {
+        if (task.phase !== "posting" || task.paused || !target())
+          return "Choose a current posting first.";
+        running = true;
+        try {
+          const [job] = await postings(target());
+          check();
+          if (
+            !job ||
+            job.url !== target() ||
+            !relevant(task, job) ||
+            !constraints(task, job, await send("assess", { body: job }))
+          )
+            return "The posting changed. Try the next match.";
+          check();
+          const saved = await send("capture", { body: job });
+          check();
+          await select(saved.id);
+          $("candidate").hidden = true;
+          return await record(
+            "Saved and analyzed. Choose Open form to continue.",
+            "queue",
+          );
+        } finally {
+          running = false;
+        }
+      }
+      if (["resume", "continue", "retry", "next", "open"].includes(action))
+        return command(action);
+      throw Error("Unsupported action.");
+    },
     async restore(connected) {
       enabled = connected;
       task = connected

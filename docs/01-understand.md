@@ -1,5 +1,7 @@
 # ApplyPilot AI · Product requirements
 
+**Part B user story** As a returning applicant I want to confirm a detail once and search my chosen employer boards from chat. I should see the current step and job counts, pause and recover a search after reopening Chrome, save a match and open its form. Local profile questions must work with no key or extension. A disconnected panel or another login must never execute a stale command. Filling and submission keep their existing approval steps. Prepare remains hidden until implemented.
+
 **Current scope** follows [SPEC](SPEC.md). This document records the original product. The new staged plan adds a local interview, optional Gemini, saved resumes and eventually opt-in Autopilot under strict limits. Submission remains manual today. LinkedIn and Naukri support link import only.
 
 Proposed v1 for agreement · 19 December 2026 · GeeksforGeeks Build with Codex

@@ -87,7 +87,8 @@ try {
   browser.setDefaultTimeout(10000);
   await ui.goto("http://127.0.0.1:18767");
   await ui.locator("[name=password]").fill("test-workspace-only");
-  await ui.getByRole("button", { name: "Unlock workspace" }).click();
+  await ui.getByRole("button", { name: "Unlock" }).click();
+  await ui.getByRole("button", { name: "Profile", exact: true }).click();
   const testResume = execFileSync(
     process.platform === "win32"
       ? ".venv/Scripts/python.exe"
@@ -118,7 +119,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await ui.getByText("Approve and save all (4)").click();
     await ui.getByText(/Imported 4/).waitFor();
   }
-  await ui.getByRole("button", { name: "Applications", exact: true }).click();
+  await ui.getByRole("button", { name: "Jobs", exact: true }).click();
   await ui.locator(".jobrow").first().click();
   await ui.getByRole("button", { name: "Connect extension" }).click();
   await ui
@@ -265,6 +266,9 @@ sys.stdout.buffer.write(buf.getvalue())`,
     .waitFor();
   await panel.click("#profile > summary");
 
+  const dashboard = await browser.newPage();
+  await dashboard.goto("http://127.0.0.1:18767");
+  await dashboard.getByText("Chrome connected").waitFor({ timeout: 20000 });
   const leverId = "22222222-2222-4222-8222-222222222222";
   for (const gh of [true, false]) {
     const origin = gh
@@ -340,14 +344,20 @@ sys.stdout.buffer.write(buf.getvalue())`,
       await panel.locator("#results button").first().waitFor();
       console.log("Chrome alarm fired, handled 429 and recovered on retry");
     }
-    await panel.fill(
-      "#instruction",
-      gh
-        ? "Find relevant backend engineering jobs in Bengaluru and prepare my applications."
-        : "Find system engineer roles",
-    );
-    await panel.click("#ask");
-    if (!gh) {
+    if (gh) {
+      await dashboard
+        .getByLabel("Message My Agent")
+        .fill("Backend engineering jobs in Bengaluru");
+      await dashboard
+        .getByRole("button", { name: "Start", exact: true })
+        .click();
+      await dashboard
+        .locator(".matchCard")
+        .getByText(/Senior Backend Engineer/)
+        .waitFor({ timeout: 40000 });
+    } else {
+      await panel.fill("#instruction", "Find system engineer roles");
+      await panel.click("#ask");
       await panel
         .locator("#reply")
         .getByText(/Which location/)
@@ -360,7 +370,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
       .getByText(/Posting 1 of 1/)
       .waitFor({ timeout: 55000 });
     if (gh) {
-      await panel.click("#hold");
+      await dashboard
+        .getByRole("button", { name: "Pause", exact: true })
+        .click();
+      await panel
+        .locator("#reply")
+        .getByText(/Paused/)
+        .waitFor({ timeout: 15000 });
       await panel.reload();
       await panel
         .locator("#reply")
@@ -370,7 +386,20 @@ sys.stdout.buffer.write(buf.getvalue())`,
     }
     await panel.locator("#description").waitFor();
     assert.match(await panel.inputValue("#description"), /Required:/);
-    await panel.click("#saveJob");
+    if (gh) {
+      await dashboard
+        .getByRole("button", { name: "Save job", exact: true })
+        .click({ timeout: 25000 });
+      await dashboard
+        .getByRole("button", { name: "Open form", exact: true })
+        .waitFor({ timeout: 30000 });
+      await panel.evaluate(
+        () => (document.querySelector("#analysis").open = true),
+      );
+      console.log(
+        "Dashboard search, activity, pause, panel recovery and save passed",
+      );
+    } else await panel.click("#saveJob");
     await panel.locator("#matches .card").first().waitFor();
     if (gh && process.env.TEST_IMPORT)
       assert.match(await panel.locator("#matches").textContent(), /Matched/);
@@ -380,8 +409,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel.locator("#progress").getByText("Paused").waitFor();
     await panel.click("#pause");
     await panel.locator("#openForm").waitFor();
-    const opening = browser.waitForEvent("page");
-    await panel.click("#advance");
+    if(gh)await dashboard.locator(".transcript").getByText(/Task restored/).last().waitFor({timeout:25000});
+    const opening = browser.waitForEvent("page",{timeout:25000});
+    if (gh) {
+      await dashboard
+        .getByRole("button", { name: "Open form", exact: true })
+        .click({ timeout: 20000 });
+    } else await panel.click("#advance");
     const form = await opening;
     await form.locator("textarea").waitFor();
     if (gh)

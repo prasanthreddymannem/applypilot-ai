@@ -119,3 +119,34 @@ def test_scoped_profile_revisions(tmp_path):
     assert len(post("profile").json()["career"])==3
     c.delete("sessions/current")
     assert post("profile").status_code == 403
+
+
+def test_agent_commands_scoped_once_and_never_replayed(tmp_path):
+    client = client_for(tmp_path)
+    queue = connect(client, queue=True)
+    job = queue("capture", dict(url="https://jobs.lever.co/sample/1", company="Sample",
+                                role="Developer", posting="Required: Java")).json()
+    basic = connect(client, application=job["id"])
+    report = dict(panel=str(uuid4()), revision=str(uuid4()), phase="idle",
+                  paused=False, busy=False, count=0, boards=1, goal="", label="", message="", events=[])
+    assert basic("sync", report).status_code == 403
+    assert queue("sync", report).json() == {}
+    assert client.get("agent").json()["panel"] == report
+    other = client_for(tmp_path)
+    assert other.get("agent").json()["panel"] is None
+    cmd = dict(action="search", text="Java jobs in Hyd", revision=report["revision"])
+    assert other.post("agent", json=cmd).status_code == 409
+    assert client.post("agent", json=dict(cmd, action="submit")).status_code == 422
+    assert client.post("agent", json=dict(cmd, action="open")).status_code == 422
+    assert client.post("agent", json=cmd).is_success
+    assert client.post("agent", json=cmd).status_code == 409
+    assert queue("sync", dict(report,panel=str(uuid4()))).json() == {"standby": True}
+    assert queue("sync", report).json() == {"command":cmd}
+    assert queue("sync", report).json() == {}
+    assert client.post("agent",json=cmd).is_success
+    report["revision"]=str(uuid4())
+    assert queue("sync",report).json()=={}
+    assert client.get("agent").json()["feedback"]
+    client.delete("sessions/current")
+    assert queue("sync",report).status_code==403
+    assert client.get("agent").status_code==401

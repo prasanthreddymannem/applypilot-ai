@@ -64,9 +64,9 @@ async function stop() {
 }
 const click = (name) => ui.getByRole("button", { name, exact: true }).click();
 async function login(first) {
-  await ui.getByLabel("Workspace password").fill(password);
-  await click(first ? "Create workspace" : "Unlock workspace");
-  await ui.getByText("Career Evidence Bank", { exact: true }).waitFor();
+  await ui.getByLabel("Password").fill(password);
+  await click(first ? "Create profile" : "Unlock");
+  await click("Profile");
 }
 const q1 = "How did you improve accessibility?";
 const q2 = "How did you improve keyboard accessibility?";
@@ -256,11 +256,11 @@ sys.stdout.buffer.write(buf.getvalue())
   await ui.getByLabel("Include Skill · WCAG").check();
   await click("Approve and save all (4)");
   await ui.getByText(/Imported 4/).waitFor();
-  await click("Applications");
+  await click("Jobs");
   await application("Meridian", q1, false);
   await application("Seabrook", q2, true);
   await application("Fairbank", q2, false);
-  await click("Lock workspace");
+  await click("Lock");
   await ui.getByText("Welcome back").waitFor();
   assert.equal(
     (await ui.request.get(base + "/api/v1/applications")).status(),
@@ -269,11 +269,11 @@ sys.stdout.buffer.write(buf.getvalue())
   await stop();
   await start("data");
   await login(false);
-  await click("Applications");
+  await click("Jobs");
   await ui.locator(".jobrow").nth(2).waitFor();
   assert.equal(await ui.locator(".jobrow").count(), 3);
   await click("Backup and restore");
-  await ui.getByLabel("Workspace password").fill(password);
+  await ui.getByLabel("Password").fill(password);
   const pending = ui.waitForEvent("download");
   await click("Export backup");
   const backup = JSON.parse(
@@ -284,13 +284,13 @@ sys.stdout.buffer.write(buf.getvalue())
     assert.equal(job.events.at(-1).follow, "2027-04-05");
     assert.ok(job.events.at(-1).answers.includes(response));
   }
-  await click("Lock workspace");
+  await click("Lock");
   await ui.getByText("Welcome back").waitFor();
   await stop();
   await start("recovery");
   await login(true);
   await click("Backup and restore");
-  await ui.getByLabel("Workspace password").fill(password);
+  await ui.getByLabel("Password").fill(password);
   await ui
     .locator("input[type=file]")
     .setInputFiles({
@@ -304,7 +304,7 @@ sys.stdout.buffer.write(buf.getvalue())
     await ui.request.get(base + "/api/v1/applications")
   ).json();
   assert.deepEqual(jobs, backup.jobs);
-  await click("Applications");
+  await click("Jobs");
   await ui.getByRole("button", { name: /Seabrook/ }).click();
   await click("History");
   await ui.getByText(/I removed a keyboard trap/).waitFor();

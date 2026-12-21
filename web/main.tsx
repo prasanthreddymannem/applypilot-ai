@@ -22,9 +22,19 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import "./style.css";
+import { Agent } from "./Agent";
 import { Jobs } from "./Jobs";
 import { Pairings } from "./Pairings";
-import { Puzzle, Menu, ArrowRight, FileUp, ListChecks } from "lucide-react";
+import {
+  Compass,
+  Bell,
+  Settings,
+  Puzzle,
+  Menu,
+  ArrowRight,
+  FileUp,
+  ListChecks,
+} from "lucide-react";
 import "./workspace.css";
 import { ImportResume } from "./Import";
 import { contactPolicy } from "./ContactUse";
@@ -107,7 +117,7 @@ async function api(
     value?.detail?.startsWith("Session expired")
   ) {
     resetWorkspace();
-    throw Error("Please unlock your workspace.");
+    throw Error("Please sign in again.");
   }
   if (!response.ok)
     throw Error(
@@ -134,7 +144,38 @@ function Badge({ row }: { row: Row }) {
   );
 }
 function App() {
-  const [jobs, setJobs] = useState(false);
+  const [view, setView] = useState("agent");
+  const [jobTarget, setJobTarget] = useState("");
+  const [setupTab, setSetupTab] = useState("Details");
+  const jobs = view === "jobs";
+  function go(place: string, id = "") {
+    setMenu(false);
+    if (place === "import") {
+      setFromSetup(true);
+      setSetupTab("Details");
+      setPanel("Import resume");
+      return;
+    }
+    if (place === "pair") return pair();
+    if (["settings", "setup", "gemini"].includes(place)) {
+      setSetupTab(place === "setup" ? "Details" : "Gemini");
+      setPanel(place === "settings" ? "Settings" : "Profile setup");
+      return;
+    }
+    if (place === "jobs") {
+      setJobTarget(id);
+      applications();
+      return;
+    }
+    if (place === "profile") {
+      setKind("");
+      setFilter("");
+      setQuery("");
+      void run(reload);
+    }
+    setView(place);
+    window.scrollTo(0, 0);
+  }
   const [menu, setMenu] = useState(false);
   const [pairedJob, setPairedJob] = useState("");
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
@@ -143,7 +184,7 @@ function App() {
   function applications(create = false) {
     setMenu(false);
     setVisited(true);
-    setJobs(true);
+    setView("jobs");
     setCreating(create);
     window.scrollTo(0, 0);
   }
@@ -220,7 +261,7 @@ function App() {
             <button onClick={() => void run(initialize)}>Retry</button>
           </div>
         ) : (
-          "Opening workspace…"
+          "Opening ApplyPilot…"
         )}
       </main>
     );
@@ -239,11 +280,11 @@ function App() {
           }}
         >
           <Brand />
-          <h1>{session.setup ? "Set up your workspace" : "Welcome back"}</h1>
+          <h1>{session.setup ? "Set up ApplyPilot" : "Welcome back"}</h1>
           <p>
             {session.setup
               ? "Save your experience once, then use it to compare jobs and answer screening questions."
-              : "Unlock your applications and career evidence on this computer."}
+              : "Unlock your jobs and profile on this computer."}
           </p>
           {session.setup && setupCode && !error && (
             <input type="hidden" name="code" value={setupCode} />
@@ -255,7 +296,7 @@ function App() {
             </label>
           )}
           <label>
-            Workspace password
+            Password
             <input
               type="password"
               name="password"
@@ -273,7 +314,7 @@ function App() {
           )}
           {alert}
           <button disabled={busy}>
-            {session.setup ? "Create workspace" : "Unlock workspace"}
+            {session.setup ? "Create profile" : "Unlock"}
             <ChevronRight size={17} />
           </button>
         </form>
@@ -300,13 +341,13 @@ function App() {
       private: kind === "Contact" && !contactPolicy(rows).enabled,
     });
     setError("");
-    setPanel("Add evidence");
+    setPanel("Add detail");
   }
   async function open(id: string) {
     const data = await api("evidence/" + id);
     setHistory(data);
     setKey(id);
-    setPanel("Evidence details");
+    setPanel("Profile detail");
   }
   function edit() {
     const values = Object.fromEntries(
@@ -317,7 +358,7 @@ function App() {
     ) as Entry;
     setDraft(values);
     setError("");
-    setPanel("Edit evidence");
+    setPanel("Edit detail");
   }
   async function change(action: string) {
     await api(
@@ -384,7 +425,7 @@ function App() {
         const result = await api("restores", "POST", { credentials, archive });
         await reload();
         setWorkspaceVersion((v) => v + 1);
-        setNotice("Restored " + result.count + " records.");
+        setNotice("Restored " + result.count + " details.");
       } else {
         const archive = await api("exports", "POST", credentials);
         const link = document.createElement("a");
@@ -416,40 +457,63 @@ function App() {
       >
         <Brand />
         <nav>
-          <button onClick={() => setPanel("Profile setup")}>
-            <Contact size={18} />
-            Profile setup
+          <button
+            className={view === "agent" ? "active" : ""}
+            onClick={() => go("agent")}
+          >
+            <Compass size={18} />
+            My Agent
+          </button>
+          <button className={jobs ? "active" : ""} onClick={() => go("jobs")}>
+            <BriefcaseBusiness size={18} />
+            Jobs
           </button>
           <button
-            className={jobs ? "active" : ""}
-            onClick={() => applications()}
+            className={view === "needs you" ? "active" : ""}
+            onClick={() => go("needs you")}
           >
-            <BriefcaseBusiness size={18} />
-            Applications
+            <Bell size={18} />
+            Needs you
           </button>
-          <small>Evidence library</small>
-          {["", ...kinds].map((item, i) => {
-            const Icon = i ? icons[i - 1] : Layers;
-            return (
-              <button
-                key={item}
-                className={!jobs && kind === item ? "active" : ""}
-                onClick={() => {
-                  window.scrollTo(0, 0);
-                  setJobs(false);
-                  setKind(item);
-                  setQuery("");
-                  setFilter("");
-                }}
-              >
-                <Icon size={18} />
-                {i ? labels[i - 1] : "All evidence"}
-                <span>
-                  {all.filter(([, r]) => !item || item === r.kind).length}
-                </span>
-              </button>
-            );
-          })}
+          <button
+            className={view === "profile" ? "active" : ""}
+            onClick={() => go("profile")}
+          >
+            <Contact size={18} />
+            Profile
+          </button>
+          <button onClick={() => go("settings")}>
+            <Settings size={18} />
+            Settings
+          </button>
+          {view === "profile" && (
+            <>
+              <small>My details</small>
+              <button onClick={() => go("setup")}>Profile setup</button>
+              {["", ...kinds].map((item, i) => {
+                const Icon = i ? icons[i - 1] : Layers;
+                return (
+                  <button
+                    key={item}
+                    className={!jobs && kind === item ? "active" : ""}
+                    onClick={() => {
+                      window.scrollTo(0, 0);
+                      setView("profile");
+                      setKind(item);
+                      setQuery("");
+                      setFilter("");
+                    }}
+                  >
+                    <Icon size={18} />
+                    {i ? labels[i - 1] : "All details"}
+                    <span>
+                      {all.filter(([, r]) => !item || item === r.kind).length}
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
         </nav>
         <footer>
           <button onClick={() => pair()}>
@@ -475,36 +539,46 @@ function App() {
             }
           >
             <LogOut size={18} />
-            Lock workspace
+            Lock
           </button>
         </footer>
       </aside>
+      <Agent
+        reload={reload}
+        sharing={contactPolicy(rows).enabled}
+        key={"agent" + workspaceVersion}
+        visible={view === "agent" || view === "needs you"}
+        needs={view === "needs you"}
+        go={go}
+        api={api}
+        rows={Object.values(rows)}
+        notice={notice}
+      />
       {visited && (
         <Jobs
           key={workspaceVersion}
           api={api}
+          target={jobTarget}
           visible={jobs}
           creating={creating}
           onPair={pair}
           records={rows}
         />
       )}
-      {!jobs && (
+      {view === "profile" && (
         <main>
           <header>
             <span>
-              Workspace / <strong>Evidence Bank</strong>
+              <strong>Profile</strong>
             </span>
             <span>
-              <LockKeyhole size={15} /> Local workspace
+              <LockKeyhole size={15} /> Stored on this computer
             </span>
           </header>
           <section>
             <div className="top">
               <div>
-                <h1>
-                  {kind ? labels[kinds.indexOf(kind)] : "Career Evidence Bank"}
-                </h1>
+                <h1>{kind ? labels[kinds.indexOf(kind)] : "My profile"}</h1>
                 {all.length > 0 && (
                   <p>
                     {
@@ -512,7 +586,7 @@ function App() {
                         ([, r]) => r.status === "Verified" && !r.private,
                       ).length
                     }{" "}
-                    of {all.length} records verified and available for reuse
+                    of {all.length} details confirmed for reuse
                   </p>
                 )}
               </div>
@@ -527,7 +601,7 @@ function App() {
                   </button>
                   <button onClick={create}>
                     <Plus size={18} />
-                    Add evidence
+                    Add detail
                   </button>
                 </div>
               )}
@@ -550,7 +624,7 @@ function App() {
                     </button>
                     <button className="secondary" onClick={create}>
                       <Plus size={17} />
-                      Add evidence
+                      Add detail
                     </button>
                   </div>
                 </div>
@@ -580,7 +654,7 @@ function App() {
                 ) &&
                   !visited && (
                     <div className="nextAction">
-                      <span>Ready to compare a role with your evidence?</span>
+                      <span>Ready to compare a role with your profile?</span>
                       <button
                         className="plain"
                         onClick={() => applications(true)}
@@ -594,8 +668,8 @@ function App() {
                     <label className="search">
                       <Search size={18} />
                       <input
-                        aria-label="Search evidence"
-                        placeholder="Search evidence or sources"
+                        aria-label="Search profile"
+                        placeholder="Search profile or sources"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                       />
@@ -652,7 +726,7 @@ function App() {
                       </div>
                       <h2>
                         {all.length
-                          ? "No matching evidence"
+                          ? "No matching details"
                           : "Start with one piece of work"}
                       </h2>
                       <p>
@@ -672,7 +746,7 @@ function App() {
                             : create
                         }
                       >
-                        {all.length ? "Clear filters" : "Add your first record"}
+                        {all.length ? "Clear filters" : "Add your first detail"}
                       </button>
                     </div>
                   )}
@@ -701,8 +775,9 @@ function App() {
             <X />
           </button>
         </div>
-        {panel === "Profile setup" ? (
+        {panel === "Profile setup" || panel === "Settings" ? (
           <Setup
+            initialTab={setupTab}
             policy={contactPolicy(rows)}
             api={api}
             rows={Object.values(rows)}
@@ -729,7 +804,7 @@ function App() {
             onContacts={() => {
               close();
               setKind("Contact");
-              setJobs(false);
+              setView("profile");
               setFilter("");
               setQuery("");
             }}
@@ -752,7 +827,10 @@ function App() {
               setFilter("");
               setKind("");
               close();
-              if (fromSetup) setPanel("Profile setup");
+              if (fromSetup) {
+                setSetupTab("Details");
+                setPanel("Profile setup");
+              }
               setNotice(
                 "Imported " +
                   result.added +
@@ -770,7 +848,7 @@ function App() {
               bank.
             </p>
             <label>
-              Workspace password
+              Password
               <input type="password" required name="password" />
             </label>
             <label>
@@ -791,7 +869,7 @@ function App() {
               {restoring ? "Restore backup" : "Export backup"}
             </button>
           </form>
-        ) : panel === "Evidence details" && current ? (
+        ) : panel === "Profile detail" && current ? (
           <article>
             <h2>{current.title}</h2>
             <Badge row={current} /> {current.private && "Private"}
@@ -820,7 +898,7 @@ function App() {
                 <ShieldCheck size={17} />
                 {current.status === "Verified"
                   ? "Withdraw verification"
-                  : "Verify evidence"}
+                  : "Confirm detail"}
               </button>
               <button disabled={busy} className="secondary" onClick={edit}>
                 <Pencil size={16} />
@@ -829,7 +907,7 @@ function App() {
               <button
                 disabled={busy}
                 className="plain danger"
-                aria-label="Delete evidence"
+                aria-label="Delete detail"
                 onClick={() => {
                   if (
                     confirm(
@@ -843,8 +921,8 @@ function App() {
               </button>
             </div>
             <p>
-              Verification confirms you have checked this evidence. Private
-              records stay excluded from reuse.
+              Verification confirms you have checked this detail. Private
+              details stay excluded from reuse.
             </p>
             <h3>Version history</h3>
             {history.map((r, i) => (
@@ -878,7 +956,7 @@ function App() {
             ))}
           </article>
         ) : (
-          panel.endsWith("evidence") && (
+          panel.endsWith("detail") && (
             <form onSubmit={submit}>
               <label>
                 Category
@@ -951,7 +1029,7 @@ function App() {
                   </datalist>
                   <small>
                     The extension uses the contact value above. Verify each name
-                    part separately for split name fields. Private records are
+                    part separately for split name fields. Private details are
                     excluded.
                   </small>
                 </>
@@ -1007,7 +1085,7 @@ function App() {
                 <small>Manage contact sharing in Profile setup.</small>
               )}
               <small>Saving creates a pending version for your review.</small>
-              <button disabled={busy}>Save evidence</button>
+              <button disabled={busy}>Save detail</button>
             </form>
           )
         )}

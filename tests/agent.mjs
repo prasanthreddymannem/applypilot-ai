@@ -179,3 +179,10 @@ await assert.rejects(
 console.log(
   "Goal parsing, aliases, queue exclusion, ranking, retry bounds and pause passed",
 );
+
+const payGoal = instruction("Java jobs in Hyd, minimum 6 LPA");
+assert.equal(payGoal.location,"hyderabad");
+assert.equal(payGoal.minimum,6);
+for (const [posting,accepted] of [["CTC: 6 - 9 LPA",true],["Salary 5 to 10 LPA",false],["Competitive compensation",false],["Bonus 10 LPA",false]]){
+  assert.equal(constraints(payGoal,{role:"Java",posting},{}),accepted);
+}

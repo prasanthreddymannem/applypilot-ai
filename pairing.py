@@ -9,9 +9,10 @@ from datetime import UTC, datetime
 from threading import Lock
 from time import monotonic
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 from applications import Job, Event, applications, evidence, save_job
 from matching import parse, evaluate, preparation_fit
@@ -191,6 +192,41 @@ def suggestions(scan, job, rows, profile=False):
     return result
 
 
+class PanelReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    panel: UUID
+    revision: UUID
+    phase: Literal["idle","search","location","posting","queue","browser","receipt","done","blocked"]
+    paused: bool
+    busy: bool
+    count: int = Field(ge=0, le=3)
+    boards: int = Field(ge=0, le=5)
+    goal: str = Field(max_length=220)
+    message: str = Field(max_length=800)
+    label: str = Field(max_length=400)
+    events: list[str] = Field(max_length=16)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if any(len(line)>850 for line in self.events):
+            raise ValueError("Activity too long")
+        return self
+
+
+class AgentCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: UUID
+    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue"]
+    text: str = Field(default="",max_length=180)
+
+    @model_validator(mode="after")
+    def arguments(self):
+        if (self.action in ("search","board")) != bool(self.text.strip()) or (
+                self.action not in ("search","board") and self.text):
+            raise ValueError("Check the search or board address.")
+        return self
+
+
 def install_pairing(app, engine, api, save_profile):
     # Deliberately ephemeral. A server restart drops every code, token and preview.
     grants = {}
@@ -217,12 +253,13 @@ def install_pairing(app, engine, api, save_profile):
                 return grant
         raise HTTPException(403, "Pairing unavailable. Check approval or pair again.")
 
-    def authorized(request):
+    def authorized(request, renew=True):
         bearer = request.headers.get("authorization", "")
         if not bearer.startswith("Bearer "):
             raise HTTPException(403, "Pair first.")
         grant = find(bearer[7:], "active", request.headers["origin"])
-        grant["expires"] = monotonic() + 1800
+        if renew:
+            grant["expires"] = monotonic() + 1800
         return grant
 
     def owner(db, grant):
@@ -344,6 +381,64 @@ def install_pairing(app, engine, api, save_profile):
                     revision=len(events), state=state,
                     activity=[{"at": e["at"], "step": e["note"] if e["note"].startswith("Agent · ") else e["stage"]}
                               for e in events[-6:]])
+
+    # A short-lived mailbox belongs to a queue grant and its issuing login.
+    # Only the visible panel can claim a command. Never replay after a lost reply.
+    @app.post(ext + "/sync")
+    def sync(request: Request, report: PanelReport):
+        with lock, engine.connect() as db:
+            grant = authorized(request, renew=False)
+            owner(db, grant)
+            if not grant["queue"]:
+                raise HTTPException(403, "Queue access required.")
+            now = monotonic()
+            if grant.get("seen", 0) > now-7 and grant["report"].panel != report.panel:
+                return {"standby": True}
+            grant.update(seen=now, report=report)
+            pending = grant.pop("pending_command", None)
+            if pending:
+                until, panel, command = pending
+                interrupt = command.action in ("pause","stop")
+                if until>now and panel==report.panel and (interrupt or (
+                        command.revision==report.revision and not report.busy)):
+                    return {"command":command}
+                grant["feedback"]="The browser changed before the request arrived. Check its current step."
+            return {}
+
+    def panels(request):
+        cleanup()
+        return [g for g in grants.values() if g["owner"]==request.state.token
+                and g.get("seen", -100)>monotonic()-7 and g["stage"]=="active"]
+
+    @app.get(api+"/agent")
+    def agent_status(request: Request):
+        with lock, engine.connect() as db:
+            available = panels(request)
+            g = available[0] if len(available)==1 else None
+            jobs = []
+            for key, job in applications(db).items():
+                info = summary(key,job)
+                jobs.append({k:info[k] for k in ("id","label","state")})
+            return {"panel": g["report"] if g else None, "jobs":jobs,
+                    "pending":bool(g and g.get("pending_command")),
+                    "feedback": "Close extra paired panels." if len(available)>1 else
+                    (g.get("feedback","") if g else "")}
+
+    @app.post(api+"/agent")
+    def agent_command(request: Request, body: AgentCommand):
+        with lock:
+            available=panels(request)
+            if len(available)!=1:
+                raise HTTPException(409,"Open one paired Chrome panel with queue access.")
+            g=available[0]
+            report=g["report"]
+            if body.action not in ("pause","stop") and (
+                report.busy or body.revision!=report.revision or g.get("pending_command")
+            ):
+                raise HTTPException(409,"The browser is busy or changed. Check its current step.")
+            g["feedback"]=""
+            g["pending_command"]=(monotonic()+6, report.panel, body)
+            return {"queued": True}
 
     @app.post(ext + "/profile")
     def profile(request: Request):
