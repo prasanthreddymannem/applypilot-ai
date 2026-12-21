@@ -1,5 +1,7 @@
 # ApplyPilot AI · Product requirements
 
+**Part C user story** As an applicant I want to refine a search in chat, approve a shortlist once, and return to individual forms for missing details and final approval. Only approved Greenhouse postings may receive routine details or a selected file. Changed listings and blocked forms must leave later jobs runnable. An interrupted write requires manual inspection. Gemini planning is optional and cannot authorize sharing or submission.
+
 **Part B user story** As a returning applicant I want to confirm a detail once and search my chosen employer boards from chat. I should see the current step and job counts, pause and recover a search after reopening Chrome, save a match and open its form. Local profile questions must work with no key or extension. A disconnected panel or another login must never execute a stale command. Filling and submission keep their existing approval steps. Prepare remains hidden until implemented.
 
 **Current scope** follows [SPEC](SPEC.md). This document records the original product. The new staged plan adds a local interview, optional Gemini, saved resumes and eventually opt-in Autopilot under strict limits. Submission remains manual today. LinkedIn and Naukri support link import only.

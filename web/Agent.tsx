@@ -21,10 +21,12 @@ type Panel = {
   paused: boolean;
   count: number;
   boards: number;
+  candidates: number;
+  reviews: { id: string; label: string; step: string }[];
   goal: string;
   events: string[];
 };
-type Job = { id: string; label: string; state: string };
+type Job = { id: string; label: string; state: string; review?: string };
 type Status = {
   panel: Panel | null;
   jobs: Job[];
@@ -108,8 +110,30 @@ export function Agent({
   );
   const chat = useRef<HTMLDivElement>(null);
   const seen = useRef("");
+  const [gemini, setGemini] = useState(false);
+  const [memoryError, setMemoryError] = useState("");
+  const writes = useRef(Promise.resolve());
+  useEffect(() => {
+    let active = true;
+    writes.current = api("conversation")
+      .then((lines) => {
+        if (active) setMessages((old) => [...lines, ...old].slice(-40));
+      })
+      .catch(() => {
+        if (active) setMemoryError("Chat history unavailable.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  function persist(method: string, body?: unknown) {
+    writes.current = writes.current
+      .then(() => api("conversation", method, body))
+      .catch(() => setMemoryError("Chat history could not be updated."));
+  }
   function say(text: string, mine = false) {
-    setMessages((old) => [...old.slice(-29), { mine, text }]);
+    persist("POST", { mine, text: text.slice(0, 1000) });
+    setMessages((old) => [...old.slice(-39), { mine, text }]);
   }
   useEffect(() => {
     if (!visible) return;
@@ -152,12 +176,13 @@ export function Agent({
   }, [messages, notice, needs]);
   const p = state?.panel;
   const jobs = state?.jobs || [];
-  const waiting = jobs.filter((j) =>
-    ["Paused", "Awaiting receipt"].includes(j.state),
+  const waiting = jobs.filter(
+    (j) => j.review || ["Paused", "Awaiting receipt"].includes(j.state),
   );
   const active = jobs.filter((j) => j.state === "Preparing");
   const blocked =
     !!p &&
+    !p.reviews?.length &&
     !p.paused &&
     !p.busy &&
     ["location", "blocked", "browser"].includes(p.phase);
@@ -177,7 +202,7 @@ export function Agent({
     try {
       await api("agent", "POST", { revision: p.revision, action, text });
       setState((s) => (s ? { ...s, pending: true } : s));
-      if (text) setDraft("");
+      if (text && action !== "inspect") setDraft("");
     } catch (e) {
       say(e instanceof Error ? e.message : "Check your Chrome connection.");
     } finally {
@@ -186,7 +211,7 @@ export function Agent({
   }
   async function submit() {
     const value = draft.trim();
-    if (!value) return;
+    if (!value || sending) return;
     const q = value.toLowerCase().replace(/[?!.]+$/, "");
     if (/AIza|api key|password|@|(?:\d[ -]?){9}/i.test(value)) {
       setDraft("");
@@ -221,7 +246,9 @@ export function Agent({
       );
     if (
       /\b(my skills|skills do i have|what skills)\b/.test(q) ||
-      /^(what|show|tell|remind).*my /.test(q)
+      /^(what|show|tell|remind).*my (city|notice period|expected salary|work mode|country|phone|email|name|location)\b/.test(
+        q,
+      )
     ) {
       let verified: Row[];
       try {
@@ -258,7 +285,7 @@ export function Agent({
         "I don’t have a confirmed answer for that. You can add it in Complete profile.",
       );
     }
-    if (/\b(submit|bypass|send it|apply for me)\b/.test(q))
+    if (/\b(submit|bypass|send it)\b/.test(q))
       return say("You control submission. I can search and open a saved form.");
     if (!p) {
       setDraft(value);
@@ -288,6 +315,76 @@ export function Agent({
       return say(
         "For an employer board, type watch followed by its Greenhouse or Lever URL. This enables hourly checks. Add individual links under Jobs.",
       );
+    const prepare = () =>
+      p.candidates
+        ? act("prepare")
+        : say(
+            "Search for matching Greenhouse jobs first. Already saved jobs can be prepared in the Chrome queue.",
+          );
+    const inspect = () => {
+      const reviews = waiting.filter((j) => j.review);
+      return reviews.length === 1
+        ? act("inspect", reviews[0].id)
+        : say(
+            reviews.length
+              ? "Which job? Choose Review open form on its card."
+              : "No prepared forms are waiting for review.",
+          );
+    };
+    if (/^review( open)? form$/.test(q)) return inspect();
+    if (/^prepare( all| these| my applications| the shortlist)?$/.test(q))
+      return prepare();
+    if (gemini && p.phase !== "location") {
+      setSending(true);
+      let plan;
+      try {
+        plan = await api("agent/plan", "POST", {
+          consent: true,
+          text: value,
+          goal: p.goal,
+          phase: p.phase,
+          paused: p.paused,
+        });
+      } catch {
+        plan = { tool: "local" };
+      } finally {
+        setSending(false);
+      }
+      switch (plan.tool) {
+        case "discover":
+          say(
+            "Gemini search plan · " +
+              plan.goal +
+              ". I’ll rank the matches locally. Check these filters before approving preparation.",
+          );
+          return act("search", plan.goal);
+        case "pause":
+        case "next":
+          return act(plan.tool);
+        case "status":
+          return say(
+            saved.length +
+              " saved, " +
+              active.length +
+              " in preparation, " +
+              applied.length +
+              " applied.",
+          );
+        case "prepare":
+          return prepare();
+        case "inspect":
+          return inspect();
+        case "local":
+          say(
+            "Gemini unavailable. Trying local search. Check Settings for your key and usage.",
+          );
+          break;
+        default:
+          return say(
+            "Which role and city should I search for? I can also filter by work mode, one required skill and minimum LPA.",
+          );
+      }
+    }
     void act("search", value);
   }
   function jobList(list: Job[]) {
@@ -299,7 +396,7 @@ export function Agent({
       >
         <span>
           {job.label}
-          <small>{job.state}</small>
+          <small>{job.review || job.state}</small>
         </span>
         <ChevronRight size={16} />
       </button>
@@ -391,6 +488,40 @@ export function Agent({
                   Undo last save
                 </button>
               ) : null}
+              {!!p?.candidates && !p.busy && (
+                <div className="matchCard">
+                  <strong>
+                    {p.candidates} Greenhouse applications available to prepare
+                  </strong>
+                  <p>
+                    In the Chrome panel, review the employers, choose an
+                    optional resume and approve once. I’ll leave each form open
+                    for your review.
+                  </p>
+                </div>
+              )}
+              {waiting
+                .filter((j) => j.review)
+                .map((j) => (
+                  <div key={j.id} className="matchCard">
+                    <strong>{j.label}</strong>
+                    <p>{j.review}</p>
+                    <div className="quickReplies">
+                      <button
+                        disabled={!ready}
+                        onClick={() => act("inspect", j.id)}
+                      >
+                        Review open form
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() => go("jobs", j.id)}
+                      >
+                        View job
+                      </button>
+                    </div>
+                  </div>
+                ))}
               {p?.phase === "posting" && p.label && (
                 <div className="matchCard">
                   <strong>{p.label}</strong>
@@ -472,9 +603,32 @@ export function Agent({
                 <ArrowUp size={20} />
               </button>
             </form>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                style={{ width: "auto" }}
+                checked={gemini}
+                onChange={(e) => setGemini(e.target.checked)}
+              />
+              Use Gemini for planning this session
+            </label>
             <small>
-              Local chat · Your search runs in the paired Chrome panel.
+              Google may retain prompts and human reviewers may read them. Only
+              filtered instructions, search terms and task stage are sent. Keep
+              personal information out of chat.
             </small>
+            <small>Last 40 messages kept locally. {memoryError}</small>
+            <button
+              className="plain"
+              onClick={() => {
+                persist("DELETE");
+                setMessages([]);
+                setFact(null);
+                setUndo("");
+              }}
+            >
+              Clear chat
+            </button>
           </div>
           <div className="agentSide">
             <h2>Activity</h2>

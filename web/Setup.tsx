@@ -531,7 +531,7 @@ export function Setup({
         )}
         {tab === "Gemini" && settings && (
           <>
-            <strong>Optional · {settings.attempts} test attempts today</strong>
+            <strong>Optional · {settings.attempts} Gemini attempts today</strong>
             <p>
               On the free tier Google may use prompts to improve products and
               human reviewers may read them. This test sends a fixed message

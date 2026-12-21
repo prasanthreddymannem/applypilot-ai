@@ -26,7 +26,7 @@ def resources(root):
         ("agent.js", "tools.js", "prepare.js", "boards.js", "detector.js", "manifest.json", "panel.css", "panel.html", "panel.js", "worker.js")
     )
     yield from ("resume_nlp.py", "requirements-layout.txt", "parser/parse.py", "migrations/env.py")
-    yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3, 4))
+    yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3, 4, 5))
     yield from ("onboarding.py", "requirements-gemini.txt", "docs/SPEC.md")
     yield from ("docs/" + name + ".md" for name in (
         "01-understand", "02-design", "03-m0", "04-m1", "05-m2", "06-m3",

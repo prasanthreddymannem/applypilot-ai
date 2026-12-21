@@ -181,7 +181,7 @@ def create_app(folder: Path):
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         prior = conn.exec_driver_sql("PRAGMA user_version").scalar()
-        if prior in (1, 2, 3):
+        if prior in (1, 2, 3, 4):
             # Use a separate reader to include committed WAL pages while writes are locked.
             backup = folder / (f"pre-m{prior+1}-" + uuid4().hex + ".sqlite3")
             with closing(sqlite3.connect(folder / "bank.sqlite3")) as source, \

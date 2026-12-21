@@ -265,6 +265,9 @@ export function mountAgent({
   scan,
   candidate,
   select,
+  prepareBatch,
+  cancelBatch,
+  validateResume,
   review,
   question,
   current,
@@ -321,7 +324,166 @@ export function mountAgent({
         );
     },
   });
+  // Pin the exact public posting reviewed before granting batch access.
+  async function fingerprint(job) {
+    const data = new TextEncoder().encode(
+      JSON.stringify([
+        job.url,
+        job.company,
+        job.role,
+        job.location,
+        job.posting,
+      ]),
+    );
+    return Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+    ).join(".");
+  }
+  function remaining() {
+    return (task?.batch || []).filter((item) => !item.state);
+  }
+  function renderBatch() {
+    const list = remaining();
+    $("batch").hidden = running || !list.length || !enabled;
+    $("batchJobs").replaceChildren();
+    for (const item of list) {
+      const row = document.createElement("p");
+      row.textContent = item.label + " · " + item.url + " · " + item.fit;
+      $("batchJobs").append(row);
+    }
+  }
+  async function runBatch() {
+    if (!enabled || running || !remaining().length) return;
+    const selected = remaining();
+    const run = task;
+    const file = $("batchFile").files[0];
+    running = true;
+    stopped = false;
+    $("batchStart").disabled = true;
+    $("conversation").inert = document.querySelector("main").inert = true;
+    try {
+      if (file) validateResume(file);
+      if (
+        !(await chrome.permissions.request({
+          origins: ["https://job-boards.greenhouse.io/*"],
+        }))
+      )
+        throw Error("Approve site access to prepare the listed applications.");
+      check();
+      if (task !== run) return;
+      task.paused = false;
+      renderBatch();
+      for (const item of selected) {
+        check();
+        const url = item.url;
+        task.index = task.urls.indexOf(url);
+        task.label = item.label;
+        await record(
+          "Rechecking the posting and your confirmed details.",
+          "queue",
+        );
+        try {
+          const [job] = await postings(url);
+          check();
+          if (
+            !job ||
+            job.url !== url ||
+            boardLink(url)?.portal !== "greenhouse" ||
+            (await fingerprint(job)) !== item.digest ||
+            !relevant(task, job)
+          ) {
+            item.state =
+              "Posting changed or closed. Check the listing manually.";
+          } else {
+            const fit = await send("assess", { body: job });
+            check();
+            if (!constraints(task, job, fit)) {
+              item.state = "No longer meets your filters. Skipped.";
+            } else {
+              const { jobs } = await invoke("track");
+              check();
+              if (jobs.some((j) => canonical(j.url) === url)) {
+                item.state = "Already in Jobs. Check the saved application.";
+              } else {
+                // Durable barrier before capture or field sharing. Recovery
+                // never replays a write whose result was not observed.
+                item.state =
+                  "Interrupted. Check Jobs and the form before continuing manually.";
+                await record(
+                  "Saving this job before opening the form.",
+                  "queue",
+                );
+                check();
+                const saved = await send("capture", { body: job });
+                item.id = saved.id;
+                check();
+                await record("Saved. Checking the selected job.", "queue");
+                check();
+                await select(saved.id);
+                check();
+                if (
+                  !matches() ||
+                  current()?.id !== saved.id ||
+                  !["Saved", "Preparing"].includes(current().state)
+                )
+                  throw Error("Job changed");
+                await record(
+                  "Opening the application and inspecting the page.",
+                  "browser",
+                );
+                check();
+                const result = await prepareBatch({
+                  file,
+                  check,
+                  notice: (text) => {
+                    if (task === run && !stopped) task.message = text;
+                  },
+                });
+                check();
+                item.state =
+                  result.filled +
+                  " fields verified. " +
+                  (result.missing
+                    ? "Please complete " +
+                      result.missing +
+                      " missing fields in Chrome." +
+                      (result.fields.length
+                        ? " Check " + result.fields.join(", ") + "."
+                        : "")
+                    : "Please check the form and approve final review in Chrome. Only you can submit.");
+              }
+            }
+          }
+        } catch (error) {
+          check();
+          item.state = /verification|sign.in|captcha|login/i.test(error.message)
+            ? "Please complete sign-in or verification in Chrome and check this job."
+            : "Could not verify this step. Check the form and Jobs manually. No automatic retry.";
+        }
+        check();
+        await record(item.label.slice(0, 140) + " · " + item.state, "browser");
+      }
+      await record(
+        "Batch finished. Review each open form in Chrome. Nothing was submitted.",
+        "done",
+      );
+    } catch (error) {
+      if (!stopped && task)
+        await record(
+          "Check the resume, permissions and connection. Approve remaining jobs in Chrome.",
+          "blocked",
+        );
+    } finally {
+      running = false;
+      $("batchFile").value = "";
+      $("batchStart").disabled = false;
+      $("conversation").inert = document.querySelector("main").inert = false;
+      render();
+    }
+  }
+  $("batchStart").onclick = runBatch;
   function render() {
+    renderBatch();
     $("agent").hidden = !enabled || !$("editor").hidden;
     $("hold").hidden = !task || task.paused;
     $("advance").hidden = !task || task.phase === "location";
@@ -441,6 +603,25 @@ export function mountAgent({
               : "No new matching jobs. Try another role, location or board.",
         "search",
       );
+    const batch = await Promise.all(
+      ranked
+        .filter((x) => boardLink(x.url)?.portal === "greenhouse")
+        .map(async ({ job, url, fit }) => ({
+          url,
+          label: [job.company, job.role, job.location]
+            .filter(Boolean)
+            .join(" / ")
+            .slice(0, 200),
+          digest: await fingerprint(job),
+          fit: [
+            fit.matched + " matched",
+            fit.missing + " missing",
+            ...(fit.checks || []),
+          ].join(", "),
+        })),
+    );
+    check();
+    task.batch = batch;
     task.urls = ranked.map((x) => x.url);
     task.index = 0;
     await present(ranked[0].job, ranked[0].fit);
@@ -596,6 +777,7 @@ export function mountAgent({
       }
       if (cmd.action === "profile") return await invoke("profile");
       if (cmd.role) {
+        $("batchFile").value = "";
         const prior =
           task?.phase === "location" && task.role === cmd.role ? task : {};
         task = {
@@ -622,6 +804,16 @@ export function mountAgent({
         return;
       }
       task.paused = false;
+      if (
+        task.batch?.some((item) => item.state) &&
+        ["resume", "continue", "retry"].includes(cmd.action)
+      )
+        return await record(
+          remaining().length
+            ? "Approve remaining jobs in the Chrome panel."
+            : "Review prepared jobs in Chrome.",
+          "done",
+        );
       await proceed(cmd.action === "resume" ? "continue" : cmd.action);
     } catch (error) {
       if (!stopped && enabled) {
@@ -633,12 +825,14 @@ export function mountAgent({
       }
     } finally {
       running = false;
+      renderBatch();
       $("conversation").inert = false;
       document.querySelector("main").inert = false;
     }
   }
   async function pause() {
     if (!task) return;
+    cancelBatch();
     task.paused = true;
     const pending = record("Paused. Resume to recheck the current step.");
     stopped = true;
@@ -705,6 +899,16 @@ export function mountAgent({
         phase: task?.phase || "idle",
         busy: running,
         paused: !!task?.paused,
+        candidates: remaining().length,
+        reviews: (task?.batch || [])
+          .filter(
+            (x) =>
+              x.state &&
+              (!running ||
+                x.url !== target() ||
+                !x.state.startsWith("Interrupted.")),
+          )
+          .map((x) => ({ id: x.id || "", label: x.label, step: x.state })),
         count: task?.urls?.length || 0,
         label: task?.label || "",
         goal: task
@@ -726,6 +930,7 @@ export function mountAgent({
     async dispatch(action, text) {
       if (!enabled) throw Error("Reconnect the Chrome panel.");
       if (action === "stop") {
+        cancelBatch();
         stopped = true;
         task = null;
         $("candidate").hidden = true;
@@ -748,6 +953,12 @@ export function mountAgent({
         return command(text);
       }
       if (!task) return "Tell me a role and location first.";
+      if (action === "prepare") {
+        if (!remaining().length) return "Search for new Greenhouse jobs first.";
+        renderBatch();
+        $("batch").scrollIntoView();
+        return "Please check the listed employers in Chrome, select an optional resume and approve the batch once.";
+      }
       if (action === "save") {
         if (task.phase !== "posting" || task.paused || !target())
           return "Choose a current posting first.";

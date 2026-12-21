@@ -6,15 +6,25 @@ Source checkout only. Use the local server and extension from the same checkout.
 
 ## My Agent
 
-1. Start the source checkout. In My Agent, try `My notice period is 30 days`, confirm, then ask `What is my notice period?`. Chat can also save city, country, expected salary and work mode. Use Profile for corrections. Confirmed details and saved jobs persist locally. Chat messages are temporary.
+1. Start the source checkout. In My Agent, try `My notice period is 30 days`, confirm, then ask `What is my notice period?`. Chat can also save city, country, expected salary and work mode. Use Profile for corrections. Confirmed details and saved jobs persist locally. Up to 40 recent dashboard messages persist locally in the unencrypted database. Clear chat removes this history independently of confirmed details and jobs. Keep secrets out of messages.
 2. Reload the unpacked extension after updating. Pair with queue access in the same login and keep the side panel open. Use the profile option for autofill. Wait for **Chrome connected**.
 3. If you have no boards, type `watch ` followed by a public Greenhouse or Lever employer board URL. This enables hourly checks. Stopping a search leaves scheduled checks enabled. Manage them in the panel.
 4. Try `Java jobs in Hyderabad, minimum 6 LPA` and press Start. A minimum requires a recognized, explicit LPA lower bound. Missing pay and unsupported formats can exclude otherwise relevant jobs. Omit the minimum to widen the search.
 5. Try `pause`, `resume`, `next match`, `save job` and `open form` as the search progresses. Use the panel to grant page access and review fields. Check Jobs before repeating interrupted actions. Stop clears the current search and keeps saved jobs.
 
-The dashboard polls the local server for progress. A queue-authorized panel polls for fixed commands scoped to its login, panel and task revision. Pending commands expire in six seconds and disappear on server restart. Chrome keeps the task checkpoint. A panel reload can take a few seconds to appear. No chat command submits or fills a form. Local phrase matching runs without a provider. Gemini setup tests connectivity only.
+The dashboard polls the local server for progress. A queue-authorized panel polls for fixed commands scoped to its login, panel and task revision. Pending commands expire in six seconds and disappear on server restart. Chrome keeps the task checkpoint. A panel reload can take a few seconds to appear. No chat command submits or fills a form. Local phrase matching runs without a provider. Gemini setup tests connectivity. A separate checkbox enables dashboard planning.
 
 The Part B browser checks used isolated profiles and controlled pages. They exercised dashboard search, pause, panel recovery, saving and opening a Greenhouse fixture. Lever was exercised through the panel. These checks establish no live employer compatibility.
+
+## Prepare a Greenhouse batch
+
+1. Use the current source server and reload the extension. Pair with queue and profile access and keep one Chrome panel open. Watch at least one Greenhouse employer board.
+2. Optionally set your Gemini key in Settings and enable planning under My Agent. Try a goal and a follow-up like “same search but in Pune”. Check the interpreted filters. The dashboard uses the configured Flash-Lite model for one function call on eligible instructions. It sends a fixed vocabulary, explicit LPA amounts, opaque symbols for unknown words, filtered previous goal and stage. It does not send the transcript, profile, job posting or form. Masking limits interpretation. Unavailable models fall back to the local parser. A rate limit delays further calls for five minutes.
+3. Ask to prepare the shortlist. Check each listed employer in the Chrome panel. Choose a PDF or DOCX once if desired. **Approve and prepare listed jobs** authorizes sharing with every employer listed there. A site can retain information immediately. Leave the panel open and avoid switching tabs. The runner processes up to three new Greenhouse matches serially. Use the existing single-job flow for other portals or individual selection.
+4. Check **Needs you** or the cards in chat. **Review open form** selects the matching job and returns to a unique matching tab in the current window. Resolve sign-in, missing answers or verification directly on the site. Check the upload and every answer. Approve review in the panel and submit personally only when ready. Confirm the receipt before tracking success.
+5. If interrupted, reopen the panel, reconnect if necessary and approve only remaining jobs. Select the file again. Jobs already attempted are left for inspection. Check Jobs and the actual tabs if communication failed. Stop removes the active shortlist, preserving saved jobs.
+
+The existing extension state machine owns browser observations, retries and checkpoints. Adding LangGraph would introduce another state owner for the same serial work. No unattended submission, arbitrary chat actions, background operation with the panel closed, or automatic completion of custom multi-step flows. The model selects a tool using current task context. It cannot authorize a batch. Only build, script syntax and disposable server startup were checked for Part C. Live planning, migration of an existing profile, batch execution and portal behavior await practical validation.
 
 ## Give the assistant a goal
 

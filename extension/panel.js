@@ -807,17 +807,22 @@ async function saveJob() {
 }
 click("saveJob", saveJob);
 $("stopPrep").onclick = () => {
+  if (assistant.snapshot().busy) void assistant.dispatch("pause", "");
   cancelled = true;
   message("Stopping after the current operation…");
 };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function prepare(fromPosting) {
+async function prepare(fromPosting, batch = null) {
   const destination = formUrl(fromPosting ? $("source").value : active?.url);
   if (!destination) throw Error("Choose a hosted Greenhouse or Lever posting.");
-  const file = fromPosting ? $("quickFile").files[0] : null;
+  const file = fromPosting ? $("quickFile").files[0] : batch?.file;
   if (file) validateResume(file);
   const access = { origins: [new URL(destination).origin + "/*"] };
-  if (!(await chrome.permissions.request(access)))
+  if (
+    !(await (batch
+      ? chrome.permissions.contains(access)
+      : chrome.permissions.request(access)))
+  )
     throw Error(
       "Site access declined. You can still open and preview the form manually.",
     );
@@ -830,6 +835,7 @@ async function prepare(fromPosting) {
   $("stopPrep").hidden = false;
   $("stopPrep").scrollIntoView();
   const check = () => {
+    batch?.check();
     if (cancelled || job !== active?.id)
       throw Error("Stopped. Check any fields already shared.");
   };
@@ -890,7 +896,10 @@ async function prepare(fromPosting) {
       write: (indices) => interaction("fill", { indices }, indices),
       attach: file ? () => shareResume(file) : null,
       review: reviewPage,
-      notice: message,
+      notice: (text) => {
+        message(text);
+        batch?.notice(text);
+      },
       check,
     });
     check();
@@ -916,6 +925,15 @@ async function prepare(fromPosting) {
         " require attention.",
       "browser",
     );
+    // Only known categories go back to chat. Never relay raw form prompts.
+    const fields = [
+      ...new Set(
+        report.missing
+          .map((label) => label.toLowerCase().trim())
+          .filter((field) => routine.has(field)),
+      ),
+    ].slice(0, 3);
+    return { filled, missing: report.missing.length, fields };
   } finally {
     boundTab = undefined;
     $("stopPrep").hidden = true;
@@ -1077,6 +1095,11 @@ const assistant = mountAgent({
   scan,
   candidate,
   select: refreshQueue,
+  prepareBatch: (options) => prepare(false, options),
+  cancelBatch: () => {
+    cancelled = true;
+  },
+  validateResume,
   review: reviewPage,
   question: review,
   current: () => active,
@@ -1093,6 +1116,38 @@ let previous = "",
   feedback = "",
   lastTask = "",
   dispatching = false;
+async function inspectSaved(id) {
+  const job = (await send("list")).jobs.find((j) => j.id === id);
+  if (
+    !job ||
+    !["Saved", "Preparing"].includes(job.state) ||
+    boardLink(job.url)?.portal !== "greenhouse" ||
+    !formUrl(job.url)
+  )
+    return "Check the saved job and its status in Jobs.";
+  const tabs = (await chrome.tabs.query({ currentWindow: true })).filter(
+    (tab) => formUrl(tab.url) === formUrl(job.url),
+  );
+  if (tabs.length !== 1)
+    return "I need exactly one matching form open in this Chrome window. Check the tabs and try again.";
+  await refreshQueue(job.id);
+  await chrome.tabs.update(tabs[0].id, { active: true });
+  boundTab = tabs[0].id;
+  cancelled = false;
+  try {
+    const result = await reviewPage();
+    $("summary").scrollIntoView();
+    return result.missing.length
+      ? "Please check " +
+          result.missing.length +
+          " missing fields in the panel. Review the form again after editing."
+      : "Please review the form in Chrome and approve it there. You submit personally.";
+  } catch {
+    return "Please check the open form for sign-in, verification or unsupported fields. Review again in Chrome.";
+  } finally {
+    boundTab = undefined;
+  }
+}
 async function syncPanel() {
   let delay = 1400;
   try {
@@ -1142,9 +1197,9 @@ async function syncPanel() {
       busy ||
       JSON.stringify(assistant.snapshot()) !== identity ||
       document.querySelector("main").inert
-    ){
-      feedback="The active step changed. Check the panel and try again.";
-      lastTask=JSON.stringify(assistant.snapshot());
+    ) {
+      feedback = "The active step changed. Check the panel and try again.";
+      lastTask = JSON.stringify(assistant.snapshot());
       return;
     }
     dispatching = true;
@@ -1152,7 +1207,14 @@ async function syncPanel() {
     void (async () => {
       try {
         feedback = "";
-        if (action === "board") {
+        if (action === "inspect") {
+          document.querySelector("main").inert = $("agent").inert = true;
+          try {
+            feedback = await inspectSaved(text);
+          } finally {
+            document.querySelector("main").inert = $("agent").inert = false;
+          }
+        } else if (action === "board") {
           await watchAddress(text, "");
           feedback =
             "Board added for hourly checks. Start your search when ready.";

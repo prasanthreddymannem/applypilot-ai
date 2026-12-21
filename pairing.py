@@ -192,6 +192,12 @@ def suggestions(scan, job, rows, profile=False):
     return result
 
 
+class ReviewStep(BaseModel):
+    id: str = Field(max_length=36)
+    label: str = Field(max_length=200)
+    step: str = Field(max_length=200)
+
+
 class PanelReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     panel: UUID
@@ -205,6 +211,8 @@ class PanelReport(BaseModel):
     message: str = Field(max_length=800)
     label: str = Field(max_length=400)
     events: list[str] = Field(max_length=16)
+    candidates: int = Field(default=0, ge=0, le=3)
+    reviews: list[ReviewStep] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
     def bounded(self):
@@ -216,11 +224,14 @@ class PanelReport(BaseModel):
 class AgentCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: UUID
-    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue"]
+    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue","inspect","prepare"]
     text: str = Field(default="",max_length=180)
 
     @model_validator(mode="after")
     def arguments(self):
+        if self.action == "inspect":
+            UUID(self.text)
+            return self
         if (self.action in ("search","board")) != bool(self.text.strip()) or (
                 self.action not in ("search","board") and self.text):
             raise ValueError("Check the search or board address.")
@@ -386,7 +397,7 @@ def install_pairing(app, engine, api, save_profile):
     # Only the visible panel can claim a command. Never replay after a lost reply.
     @app.post(ext + "/sync")
     def sync(request: Request, report: PanelReport):
-        with lock, engine.connect() as db:
+        with lock, engine.begin() as db:
             grant = authorized(request, renew=False)
             owner(db, grant)
             if not grant["queue"]:
@@ -394,6 +405,13 @@ def install_pairing(app, engine, api, save_profile):
             now = monotonic()
             if grant.get("seen", 0) > now-7 and grant["report"].panel != report.panel:
                 return {"standby": True}
+            if not grant.get("report") or grant["report"].reviews != report.reviews:
+                for review in report.reviews:
+                    if review.id:
+                        db.exec_driver_sql(
+                            "INSERT INTO agent_reviews(job,step) SELECT id,? FROM applications "
+                            "WHERE id=? ON CONFLICT(job) DO UPDATE SET step=excluded.step",
+                            (review.step, review.id))
             grant.update(seen=now, report=report)
             pending = grant.pop("pending_command", None)
             if pending:
@@ -416,9 +434,13 @@ def install_pairing(app, engine, api, save_profile):
             available = panels(request)
             g = available[0] if len(available)==1 else None
             jobs = []
+            reviews = dict(db.exec_driver_sql("SELECT job,step FROM agent_reviews").all())
             for key, job in applications(db).items():
                 info = summary(key,job)
-                jobs.append({k:info[k] for k in ("id","label","state")})
+                entry = {k:info[k] for k in ("id","label","state")}
+                if key in reviews and info["state"] in ("Saved", "Preparing"):
+                    entry["review"] = reviews[key]
+                jobs.append(entry)
             return {"panel": g["report"] if g else None, "jobs":jobs,
                     "pending":bool(g and g.get("pending_command")),
                     "feedback": "Close extra paired panels." if len(available)>1 else
