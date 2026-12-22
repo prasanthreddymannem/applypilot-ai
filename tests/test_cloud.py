@@ -146,3 +146,40 @@ def test_limits_and_expiry(delivery):
     with pytest.raises(HTTPException) as expired:
         gmail.consume(key,delivery[BOB])
     assert expired.value.status_code==401
+
+
+def test_hosted_pairing(delivery,monkeypatch):
+    import io
+    import json
+    import zipfile
+    import cloud
+    from pathlib import Path
+    monkeypatch.setattr(cloud,"__file__",str(Path(__file__).resolve().parents[1]/"cloud.py"))
+    app=create_cloud_app()
+    alice,bob,panel=browser(app),browser(app),browser(app)
+    assert panel.get("browser.zip").status_code==401
+    for client,email in ((alice,ALICE),(bob,BOB)):
+        request_code(client,email)
+        verify(client,delivery[email])
+    code=alice.post("pairing-codes",json={"queue":True}).json()
+    other=bob.post("pairing-codes",json={"queue":True}).json()
+    assert len(code["code"])==32
+    archive=alice.get("browser.zip")
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
+        assert bundle.testzip() is None
+        assert ORIGIN+"/*" in json.loads(bundle.read("manifest.json"))["host_permissions"]
+        assert (ORIGIN+API+"/extension/").encode() in bundle.read("worker.js")
+        for name in bundle.namelist():
+            assert not any(s.encode() in bundle.read(name) for s in [ALICE,BOB,code["code"],"test-only"])
+    panel.headers.update({"Origin":"chrome-extension://"+"a"*32,
+                          "X-ApplyPilot-Route":code["code"][:16]})
+    assert panel.post("conversation",json={"mine":True,"text":"no"}).status_code==403
+    handle=panel.post("extension/pair",json={"value":code["code"][16:]}).json()["handle"]
+    assert bob.post("pairings/"+code["id"]+"/approve").status_code==409
+    assert alice.post("pairings/"+code["id"]+"/approve").is_success
+    token=panel.post("extension/token",json={"value":handle}).json()["token"]
+    panel.headers["Authorization"]="Bearer "+token
+    assert panel.post("extension/queue",json={}).is_success
+    assert panel.post("extension/queue",headers={"X-ApplyPilot-Route":other["code"][:16]},json={}).status_code==403
+    assert alice.delete("pairings/"+code["id"]).is_success
+    assert panel.post("extension/queue",json={}).status_code==403

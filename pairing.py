@@ -391,7 +391,7 @@ def install_pairing(app, engine, api, save_profile):
                 "hash": hash_secret(code),
                 "expires": monotonic() + 120,
             }
-            return {"code": code, "id": key}
+            return {"code": getattr(app.state,"extension_route","")+code, "id": key}
 
     @app.get(api + "/pairings")
     def pairings():

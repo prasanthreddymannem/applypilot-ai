@@ -907,6 +907,7 @@ function App() {
           />
         ) : panel === "Browser extension" ? (
           <Pairings
+            hosted={!!session.emailLogin}
             api={api}
             initial={pairedJob}
             contacts={all

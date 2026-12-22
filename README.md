@@ -148,7 +148,7 @@ Set A used 12 profiles rendered as both PDF and DOCX. Set B used eight new profi
 
 ## Architecture
 
-The web app and extension share one local backend. After setup, the core workflow runs offline on CPU. Visiting an employer's site still requires a connection.
+In desktop mode the web app and extension share one local backend. Hosted users can download the [site-specific Chrome preview](docs/16-cloud.md#hosted-extension-preview). After setup, the core workflow runs offline on CPU. Visiting an employer's site still requires a connection.
 
 ~~~mermaid
 flowchart LR

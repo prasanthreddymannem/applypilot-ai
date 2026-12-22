@@ -2,10 +2,12 @@ import { useState, useEffect } from "react";
 type Grant = { id: string; origin?: string; label: string; stage: string };
 export function Pairings({
   api,
+  hosted,
   initial,
   contacts,
   onContacts,
 }: {
+  hosted: boolean;
   initial: string;
   contacts: string[];
   onContacts: () => void;
@@ -48,20 +50,42 @@ export function Pairings({
         const application = new FormData(e.currentTarget).get("job");
         setCopied(false);
         void act(async () =>
-          setCode(await api("pairing-codes", "POST", application === "profile" ? {queue:true,profile:true} : application === "queue" ? {queue:true} : { application })),
+          setCode(
+            await api(
+              "pairing-codes",
+              "POST",
+              application === "profile"
+                ? { queue: true, profile: true }
+                : application === "queue"
+                  ? { queue: true }
+                  : { application },
+            ),
+          ),
         );
       }}
     >
       <details open={!grants.length}>
         <summary>Install in Chrome</summary>
+        {hosted && (
+          <p>
+            <a href="/api/v1/browser.zip" download>
+              Download Chrome extension for this site
+            </a>
+            . Extract the ZIP first. This build shares approved information with{" "}
+            {location.origin}. Use your own Chrome profile.
+          </p>
+        )}
         <ol>
           <li>
             Open <code>chrome://extensions</code> in Chrome and enable Developer
             mode.
           </li>
           <li>
-            Click Load unpacked and choose the <strong>extension</strong> folder
-            inside ApplyPilot.
+            Click Load unpacked and choose{" "}
+            {hosted
+              ? "the extracted folder containing manifest.json"
+              : "the extension folder inside ApplyPilot"}
+            .
           </li>
           <li>
             Pin ApplyPilot, then open it on the employer’s application page.
@@ -91,7 +115,7 @@ export function Pairings({
               name="job"
               required
               key={Object.keys(jobs).length}
-              defaultValue={initial||"queue"}
+              defaultValue={initial || "queue"}
             >
               <option value="">Choose a saved job</option>
               {Object.entries(jobs).map(([id, j]) => (
@@ -103,8 +127,18 @@ export function Pairings({
               <option value="profile">Queue + candidate profile</option>
             </select>
           </label>
-          <p>My Agent needs queue access to search and open forms in Chrome. It lets the extension read your job list and matches, add jobs, switch jobs and record confirmations. Choose one job for limited access without chat control.</p>
-          <p>Profile access also shares verified non-private contacts, preferences, education, roles, skills and reusable question titles. Chrome can edit shared contacts and preferences and add verified skills, roles and education.</p>
+          <p>
+            My Agent needs queue access to search and open forms in Chrome. It
+            lets the extension read your job list and matches, add jobs, switch
+            jobs and record confirmations. Choose one job for limited access
+            without chat control.
+          </p>
+          <p>
+            Profile access also shares verified non-private contacts,
+            preferences, education, roles, skills and reusable question titles.
+            Chrome can edit shared contacts and preferences and add verified
+            skills, roles and education.
+          </p>
           <button>Create pairing code</button>
         </>
       )}

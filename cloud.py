@@ -2,6 +2,9 @@
 from collections import OrderedDict
 from contextlib import closing
 import sqlite3
+import io
+import zipfile
+import json
 from types import SimpleNamespace
 import hashlib
 import hmac
@@ -148,11 +151,19 @@ class Accounts:
                 raise RuntimeError("Invalid account identifier")
             path = self.root if account == self.legacy else self.root / "users" / account
             app = create_app(path, cloud=SimpleNamespace(origin=self.origin, owner=account))
+            app.state.extension_route = secrets.token_hex(8)
             self.apps[account] = app
             if len(self.apps) > 8:
                 _, old = self.apps.popitem(last=False)
                 old.state.engine.dispose()
             return app
+
+    def paired_app(self, route):
+        if not re.fullmatch("[0-9a-f]{16}",route):
+            return None
+        with self.lock:
+            return next((app for app in self.apps.values()
+                         if secrets.compare_digest(route,app.state.extension_route)),None)
 
     def login(self, account, response):
         app = self.application(account)
@@ -176,6 +187,27 @@ class Accounts:
             db.execute("DELETE FROM routes WHERE token=?", (digest(token),))
 
 
+def browser_archive(root, origin):
+    # A host-specific build contains only static extension code and the HTTPS
+    # origin. No account identifier, credential, grant, or downloaded content.
+    names = ("agent.js","boards.js","detector.js","panel.css","panel.html","panel.js",
+             "prepare.js","tasks.js","tools.js","worker.js")
+    buffer=io.BytesIO()
+    folder=root/"extension"
+    manifest=json.loads((folder/"manifest.json").read_text(encoding="utf8"))
+    manifest["host_permissions"]=["https://"+origin[8:].split(":")[0]+"/*"
+        if entry=="http://127.0.0.1/*" else entry for entry in manifest["host_permissions"]]
+    with zipfile.ZipFile(buffer,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json",json.dumps(manifest))
+        archive.write(root/"LICENSE","LICENSE")
+        for name in names:
+            code=(folder/name).read_text(encoding="utf8")
+            if name in ("worker.js","panel.js","panel.html"):
+                code=code.replace("http://127.0.0.1:8765",origin)
+            archive.writestr(name,code)
+    return buffer.getvalue()
+
+
 def create_cloud_app():
     root = Path(__file__).resolve().parent
     load_dotenv(root / ".env", override=False, interpolate=False, encoding="utf-8-sig")
@@ -191,8 +223,10 @@ def create_cloud_app():
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
+        extension = (request.method=="POST" and request.url.path.startswith(API+"/extension/")
+                     and re.fullmatch(r"chrome-extension://[a-p]{32}",request.headers.get("origin","")))
         if (request.headers.get("host") != gmail.origin[8:] or
-                (request.method not in ("GET","HEAD") and request.headers.get("origin") != gmail.origin)):
+                (not extension and request.method not in ("GET","HEAD") and request.headers.get("origin") != gmail.origin)):
             return JSONResponse({"detail":"Invalid origin"}, 403)
         result = await call_next(request)
         result.headers["Cache-Control"] = "no-store"
@@ -218,6 +252,13 @@ def create_cloud_app():
         path = scope["path"]
         if not path.startswith(API):
             return await assets(scope, receive, send)
+        if path.startswith(API+"/extension/"):
+            # No cookie fallback. The opaque route only selects an in-memory
+            # app. That app checks the grant, extension origin and live login.
+            paired=accounts.paired_app(request.headers.get("x-applypilot-route",""))
+            if paired is None or request.method!="POST":
+                return await JSONResponse({"detail":"Pair again with the hosted account."},403)(scope,receive,send)
+            return await paired(scope,receive,send)
         token = request.cookies.get("__Host-applypilot", "")
         tenant = await run_in_threadpool(accounts.lookup, token)
         if tenant is None:
@@ -226,6 +267,11 @@ def create_cloud_app():
             else:
                 result = JSONResponse({"detail":"Session expired. Sign in again."}, 401)
             return await result(scope, receive, send)
+        if request.method=="GET" and path==API+"/browser.zip":
+            bundle=await run_in_threadpool(browser_archive,root,gmail.origin)
+            result=Response(bundle,media_type="application/zip",headers={
+                "Content-Disposition":'attachment; filename="ApplyPilot-Chrome.zip"'})
+            return await result(scope,receive,send)
         if request.method=="DELETE" and path==API+"/sessions/current":
             async def logout_send(event):
                 if event["type"]=="http.response.start" and event["status"]==200:

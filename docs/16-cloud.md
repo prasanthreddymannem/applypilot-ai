@@ -63,4 +63,12 @@ The server stores private information in unencrypted SQLite files. Encrypt the d
 
 Keep `accounts.sqlite3`, `users/<address-hash>/bank.sqlite3`, any legacy root database and all accompanying files together. Stop the service, snapshot the complete private directory and verify the copy in an isolated environment. To recover, stop the service, preserve the current directory, restore a consistent snapshot and restart with matching ownership settings. Restoring a snapshot may restore still-valid sessions. Individual exports are not full server backups.
 
-The Chrome extension still uses the local backend. Server Gemini features depend on available credential storage. This deployment has no built-in invitation list or per-user disk quotas. Monitor storage and protect public endpoints against abuse. Automated cloud checks use simulated delivery. Confirm actual mail delivery and HTTPS routing on your host.
+## Hosted extension preview
+
+Use **Browser extension > Install in Chrome** while signed in. Download and extract the ZIP for your server. Enable Developer mode at `chrome://extensions`, click Load unpacked and choose the extracted folder. Replace the extension after changing server domains or upgrading its code. The ordinary source extension still targets the local server.
+
+Choose a job or queue scope on the website, generate a pairing code, and paste it in the panel. Verify the requesting extension ID before approval. Use a private Chrome profile. The server receives job details and approved profile changes according to your grant. The ZIP contains static code and the configured public origin. It contains no login or pairing secrets. Keep the repository's extension directory and LICENSE available to the server.
+
+The proxy must preserve Origin, Authorization and X-ApplyPilot-Route on extension requests without logging them. Revoke access from Browser extension. Pairing is held in memory and may need renewal after a restart, sign-out, idle timeout or eviction from the eight most recent accounts. Pairing again clears extension-side searches and board watches on this hosted build. The server-side search remains separate. HTTP tests cover pairing and isolation. Check actual Chrome connectivity on your deployment before relying on the integration.
+
+ Server Gemini features depend on available credential storage. This deployment has no built-in invitation list or per-user disk quotas. Monitor storage and protect public endpoints against abuse. Automated cloud checks use simulated delivery. Confirm actual mail delivery and HTTPS routing on your host.

@@ -373,7 +373,13 @@ import { formEngine } from "./detector.js";
 const backend = "http://127.0.0.1:8765/api/v1/extension/";
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
-async function call(path, body, token) {
+const hosted = backend.startsWith("https://");
+async function call(path, body, token, route) {
+  const routing = hosted
+    ? route || (await chrome.storage.session.get("route")).route
+    : "";
+  if (hosted && !/^[0-9a-f]{16}$/.test(routing || ""))
+    throw Error("Pair with your hosted account first.");
   const response = await fetch(backend + path, {
     ...(path === "assess" ? { signal: AbortSignal.timeout(30000) } : {}),
     method: "POST",
@@ -381,6 +387,7 @@ async function call(path, body, token) {
     credentials: "omit",
     headers: {
       "Content-Type": "application/json",
+      ...(hosted ? { "X-ApplyPilot-Route": routing } : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     body: JSON.stringify(body),
@@ -414,8 +421,22 @@ async function handle(msg, internal = false) {
   if (msg.action === "state")
     return { connected: !!token, pending: !!handle, label, queue, profile };
   if (msg.action === "pair") {
-    const data = await call("pair", { value: msg.code });
-    await storage.set(data);
+    if (hosted && !/^[0-9a-f]{32}$/.test(msg.code))
+      throw Error("Use the pairing code from this hosted site.");
+    const route = hosted ? msg.code.slice(0, 16) : "";
+    const data = await call(
+      "pair",
+      { value: hosted ? msg.code.slice(16) : msg.code },
+      undefined,
+      route,
+    );
+    if (hosted) {
+      await storage.clear();
+      await chrome.storage.local.remove(["pilotTask", "watch", "discovery"]);
+      await chrome.alarms.clear("board");
+      await chrome.action.setBadgeText({ text: "" });
+    }
+    await storage.set({ ...data, route });
     return { label: data.label };
   }
   if (msg.action === "connect") {
@@ -430,6 +451,8 @@ async function handle(msg, internal = false) {
       if (token) await call("disconnect", {}, token);
     } finally {
       await storage.clear();
+      if (hosted)
+        await chrome.storage.local.remove(["pilotTask", "watch", "discovery"]);
     }
     return {};
   }
@@ -855,7 +878,9 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
       send({
         error:
           error.message === "Failed to fetch"
-            ? "Start the local ApplyPilot server and retry."
+            ? hosted
+              ? "Check your hosted ApplyPilot connection."
+              : "Start the local ApplyPilot server and retry."
             : error.message,
       }),
     );
