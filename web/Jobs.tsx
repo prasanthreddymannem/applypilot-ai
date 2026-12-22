@@ -41,7 +41,7 @@ type Event = {
   evidence: Evidence[];
   submitted: boolean;
 };
-type Job = {
+export type Job = {
   posting: string;
   role: string;
   company: string;
@@ -50,7 +50,7 @@ type Job = {
   requirements: Requirement[];
   events: Event[];
 };
-type Fit = { status: string; why: string; evidence: Evidence[] };
+export type Fit = { status: string; why: string; evidence: Evidence[] };
 const stages = [
   "Saved",
   "Preparing",
@@ -74,11 +74,13 @@ const last = (j: Job) => j.events[j.events.length - 1];
 export function Jobs({
   api,
   visible,
+  practice,
   target,
   creating,
   onPair,
   records,
 }: {
+  practice: (id: string) => void;
   target?: string;
   visible: boolean;
   creating: boolean;
@@ -595,6 +597,9 @@ export function Jobs({
                       Refresh matches
                     </button>
                   </div>
+                  <button className="secondary" onClick={() => practice(id)}>
+                    Practice for this interview
+                  </button>
                   <div className="compare">
                     <div>
                       {fit.map((m, i) => (

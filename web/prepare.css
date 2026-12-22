@@ -1,0 +1,31 @@
+.practice {
+  max-width: 860px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.practice article {
+  background: white;
+  border: 1px solid #dbe4ea;
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 30px);
+  margin: 20px 0;
+  line-height: 1.6;
+}
+.practice details {
+  border-top: 1px solid #edf0f4;
+  padding: 12px 0;
+}
+.practice summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.practice textarea,
+.practice select,
+.practice progress {
+  width: 100%;
+  margin: 10px 0;
+  accent-color: #087968;
+}
+.practice li {
+  margin-bottom: 10px;
+}

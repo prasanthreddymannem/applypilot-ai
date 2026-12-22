@@ -22,6 +22,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import "./style.css";
+import { Prepare } from "./Prepare";
 import { Agent } from "./Agent";
 import { Jobs } from "./Jobs";
 import { Pairings } from "./Pairings";
@@ -152,6 +153,7 @@ function App() {
   const [view, setView] = useState("agent");
   const [jobTarget, setJobTarget] = useState("");
   const [setupTab, setSetupTab] = useState("Details");
+  const [prepQuery, setPrepQuery] = useState("");
   const jobs = view === "jobs";
   function go(place: string, id = "") {
     setMenu(false);
@@ -178,6 +180,7 @@ function App() {
       setQuery("");
       void run(reload);
     }
+    if (place === "prepare") setPrepQuery(id);
     setView(place);
     window.scrollTo(0, 0);
   }
@@ -570,6 +573,13 @@ function App() {
             Needs you
           </button>
           <button
+            className={view === "prepare" ? "active" : ""}
+            onClick={() => go("prepare")}
+          >
+            <GraduationCap size={18} />
+            Prepare
+          </button>
+          <button
             className={view === "profile" ? "active" : ""}
             onClick={() => go("profile")}
           >
@@ -648,10 +658,20 @@ function App() {
         rows={Object.values(rows)}
         notice={notice}
       />
+      {view === "prepare" && (
+        <Prepare
+          key={workspaceVersion}
+          query={prepQuery}
+          api={api}
+          go={go}
+          rows={Object.values(rows)}
+        />
+      )}
       {visited && (
         <Jobs
           key={workspaceVersion}
           api={api}
+          practice={(id) => go("prepare", id)}
           target={jobTarget}
           visible={jobs}
           creating={creating}
@@ -666,7 +686,10 @@ function App() {
               <strong>Profile</strong>
             </span>
             <span>
-              <LockKeyhole size={15} /> Stored on this computer
+              <LockKeyhole size={15} />{" "}
+              {session.emailLogin
+                ? "Stored on your server"
+                : "Stored on this computer"}
             </span>
           </header>
           <section>

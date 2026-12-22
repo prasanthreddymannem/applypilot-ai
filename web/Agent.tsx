@@ -369,6 +369,17 @@ export function Agent({
       setFact({ field: memory[1].toLowerCase(), answer: memory[2].trim() });
       return;
     }
+    if (
+      q === "practice" ||
+      /\b(?:mock interview|interview (?:prep\w*|practice|questions)|study plan|topics to revise)\b|\b(?:prepare|prep|practice|help|coach)\b.*\binterviews?\b/.test(
+        q,
+      )
+    ) {
+      say(
+        "Opening interview practice with your saved jobs and verified profile.",
+      );
+      return go("prepare", q);
+    }
     if (q === "undo" && undo) return confirmFact(true);
     if (/^(?:my )?(?:profile|settings|jobs|needs you)$/.test(q))
       return go(q.replace(/^my /, ""));
