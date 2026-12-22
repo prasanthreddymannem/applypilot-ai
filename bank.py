@@ -187,13 +187,16 @@ def create_app(folder: Path, *, cloud=None):
         db.execute("PRAGMA secure_delete=ON")
         db.execute("PRAGMA foreign_keys=ON")
 
-    app = FastAPI(docs_url=None, redoc_url=None)
+    from discovery import Search
+    search = Search(engine, hosted=bool(cloud))
+    app = FastAPI(docs_url=None, redoc_url=None, lifespan=search.lifespan)
+    search.install(app, API)
     app.state.engine = engine
     with engine.begin() as conn:
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         prior = conn.exec_driver_sql("PRAGMA user_version").scalar()
-        if prior in (1, 2, 3, 4):
+        if prior in (1, 2, 3, 4, 5):
             # Use a separate reader to include committed WAL pages while writes are locked.
             backup = folder / (f"pre-m{prior+1}-" + uuid4().hex + ".sqlite3")
             with closing(sqlite3.connect(folder / "bank.sqlite3")) as source, \
@@ -236,6 +239,8 @@ def create_app(folder: Path, *, cloud=None):
             if path != API+"/state" and path not in (API+suffix for suffix in public):
                 if not request.state.logged:
                     return JSONResponse({"detail": "Session expired. Sign in again."}, 401)
+                if cloud and not write and request.headers.get("x-pilot") and request.headers["x-pilot"] != digest("csrf"+token):
+                    return JSONResponse({"detail":"Session expired. Sign in again."},401)
                 if write and request.headers.get("x-pilot") != digest("csrf"+token):
                     return JSONResponse({"detail": "Refresh and retry."}, 403)
         result = await call_next(request)

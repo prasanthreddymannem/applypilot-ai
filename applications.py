@@ -21,6 +21,11 @@ class Requirement(Form):
     priority: Literal["Required","Preferred","Unclear"]
 
 
+class Practice(Form):
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    results: list[Literal["ready", "repeat"]] = Field(max_length=8)
+
+
 class Posting(Form):
     posting: str = Field(min_length=1,max_length=30000)
 
@@ -103,6 +108,24 @@ def install(app,engine,api):
     @app.post(path)
     def create(body:Job, key:UUID, repeat:bool=False):
         return save_job(engine, body, key, repeat)
+
+    @app.get(path+"/{key}/practice")
+    def practice(key:UUID):
+        with engine.connect() as db:
+            raw = db.exec_driver_sql("SELECT payload FROM practice WHERE job=?", (str(key),)).scalar()
+        return json.loads(raw) if raw else {}
+
+    @app.put(path+"/{key}/practice")
+    def progress(key:UUID,body:Practice):
+        with engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+            if not application(db,key):
+                raise HTTPException(404,"Refresh your job list.")
+            if body.results:
+                db.exec_driver_sql("INSERT OR REPLACE INTO practice VALUES(?,?)",(str(key),body.model_dump_json()))
+            else:
+                db.exec_driver_sql("DELETE FROM practice WHERE job=?",(str(key),))
+        return body
 
     @app.get(path+"/{key}/matches")
     def match(key:UUID):

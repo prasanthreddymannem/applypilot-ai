@@ -11,6 +11,7 @@ import {
   Radio,
 } from "lucide-react";
 import "./agent.css";
+import { useDiscovery } from "./Discovery";
 
 type Panel = {
   phase: string;
@@ -186,6 +187,7 @@ export function Agent({
   reload,
   sharing,
 }: Props) {
+  const discovery = useDiscovery(api, visible, go);
   const [fact, setFact] = useState<{ field: string; answer: string } | null>(
     null,
   );
@@ -290,7 +292,7 @@ export function Agent({
   }, [visible]);
   useEffect(() => {
     if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [messages, notice, needs]);
+  }, [messages, notice, needs, discovery.draft]);
   const p = state?.panel;
   const jobs = state?.jobs || [];
   const waiting = jobs.filter(
@@ -329,6 +331,16 @@ export function Agent({
   async function submit() {
     const value = draft.trim();
     if (!value || sending) return;
+    if (
+      /^https:\/\/(?:jobs\.ashbyhq\.com|job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co)\//i.test(
+        value,
+      ) &&
+      (!p || /ashbyhq\.com/i.test(value))
+    ) {
+      setDraft("");
+      say("Read a public posting", true);
+      return discovery.request(value);
+    }
     if (requested) {
       if (/AIza|api key|password|one.time code/i.test(value)) {
         setDraft("");
@@ -440,6 +452,18 @@ export function Agent({
     }
     if (/\b(submit|bypass|send it)\b/.test(q))
       return say("You control submission. I can search and open a saved form.");
+    if (discovery.command(q)) return;
+    if (
+      /every morning|daily|hourly|every hour|last 24 hours|past 24 hours/.test(
+        q,
+      ) ||
+      (!p && /\b(find|search|jobs|roles|openings|monitor)\b/.test(q))
+    ) {
+      say(
+        "Check the search filters. I’ll compare public postings here without opening application forms.",
+      );
+      return discovery.request(value);
+    }
     if (!p) {
       setDraft(value);
       say(
@@ -609,6 +633,12 @@ export function Agent({
                 <button className="secondary" onClick={() => go("setup")}>
                   Complete profile
                 </button>
+                <button
+                  className="secondary"
+                  onClick={() => discovery.request("")}
+                >
+                  Search or schedule
+                </button>
                 <button className="secondary" onClick={() => go("gemini")}>
                   Gemini setup · optional
                 </button>
@@ -619,6 +649,7 @@ export function Agent({
                   {m.text}
                 </div>
               ))}
+              {discovery.card}
               {fact ? (
                 <div className="matchCard">
                   Remember your {fact.field} as “{fact.answer}”?{" "}

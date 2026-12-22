@@ -10,7 +10,7 @@ type Profile = {
   details: string;
 };
 type Props = {
-  api: (path: string) => Promise<any>;
+  api: (path: string, method?: string, body?: unknown) => Promise<any>;
   go: (place: string, id?: string) => void;
   query: string;
   rows: Profile[];
@@ -235,22 +235,78 @@ function Session({
           </details>
         )}
       </article>
-      <Practice prompts={prompts} />
+      <Practice
+        prompts={prompts}
+        api={api}
+        id={id}
+        key={JSON.stringify(prompts)}
+      />
     </>
   );
 }
 
 function Practice({
   prompts,
+  api,
+  id,
 }: {
+  api: Props["api"];
+  id: string;
   prompts: { title: string; ask: string; tip: string }[];
 }) {
-  const [index, setIndex] = useState(0);
+  const [scores, setScores] = useState<string[]>([]);
+  const [fingerprint, setFingerprint] = useState("");
+  const [warning, setWarning] = useState("");
+  const [writing, setWriting] = useState(false);
+  const index = scores.length;
+  const again = prompts
+    .filter((_, i) => scores[i] === "repeat")
+    .map((p) => p.title);
+  const path = "applications/" + id + "/practice";
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      api(path),
+      crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify(prompts)),
+      ),
+    ])
+      .then(([saved, bytes]) => {
+        if (!live) return;
+        const hash = Array.from(new Uint8Array(bytes), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("");
+        setFingerprint(hash);
+        if (
+          saved.fingerprint === hash &&
+          saved.results.length <= prompts.length
+        )
+          setScores(saved.results);
+      })
+      .catch(() => {
+        if (live)
+          setWarning("Could not load progress. Reopen this session to retry.");
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   const [answer, setAnswer] = useState("");
   const [review, setReview] = useState(false);
-  const [again, setAgain] = useState<string[]>([]);
-  function move(next: number) {
-    setIndex(next);
+  async function move(result: string) {
+    const results = result ? [...scores, result] : [];
+    setWriting(true);
+    try {
+      await api(path, "PUT", { fingerprint, results });
+    } catch {
+      setWarning("Progress could not be saved. Try again.");
+      return;
+    } finally {
+      setWriting(false);
+    }
+    setWarning("");
+    setScores(results);
     setReview(false);
     setAnswer("");
   }
@@ -264,60 +320,58 @@ function Practice({
         aria-label="Questions completed"
       />
       <p>
-        {index} of {prompts.length} practiced · Local session only
+        {index} of {prompts.length} practiced · Ratings saved per job. Your
+        answer stays on this page.
       </p>
-      {prompt ? (
-        <>
-          <strong>{prompt.title}</strong>
-          <p>{prompt.ask}</p>
-          <textarea
-            aria-label="Practice answer"
-            rows={5}
-            placeholder="Try your answer here. Drafts clear when you move on or leave."
-            value={answer}
-            onChange={(e) => setAnswer(e.target.value)}
-          />
-          {review ? (
-            <>
-              <p>
-                <strong>Self-check</strong> · {prompt.tip}
-              </p>
-              <div className="actions">
-                <button onClick={() => move(index + 1)}>Ready</button>
-                <button
-                  className="secondary"
-                  onClick={() => {
-                    setAgain([...again, prompt.title]);
-                    move(index + 1);
-                  }}
-                >
-                  Needs work
-                </button>
-              </div>
-            </>
-          ) : (
-            <button disabled={!answer.trim()} onClick={() => setReview(true)}>
-              Show self-check
+      {warning && <p role="alert">{warning}</p>}
+      {fingerprint &&
+        (prompt ? (
+          <>
+            <strong>{prompt.title}</strong>
+            <p>{prompt.ask}</p>
+            <textarea
+              aria-label="Practice answer"
+              rows={5}
+              placeholder="Try your answer here. Drafts clear when you move on or leave."
+              value={answer}
+              onChange={(e) => setAnswer(e.target.value)}
+            />
+            {review ? (
+              <>
+                <p>
+                  <strong>Self-check</strong> · {prompt.tip}
+                </p>
+                <div className="actions">
+                  <button disabled={writing} onClick={() => move("ready")}>
+                    Ready
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={writing}
+                    onClick={() => move("repeat")}
+                  >
+                    Needs work
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button disabled={!answer.trim()} onClick={() => setReview(true)}>
+                Show self-check
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <p>
+              {again.length
+                ? "Revisit these topics next time · " + again.join(", ")
+                : "You marked every answer ready."}
+            </p>
+            <button disabled={writing} onClick={() => move("")}>
+              Practice again
             </button>
-          )}
-        </>
-      ) : (
-        <>
-          <p>
-            {again.length
-              ? "Revisit these topics next time · " + again.join(", ")
-              : "You marked every answer ready."}
-          </p>
-          <button
-            onClick={() => {
-              setAgain([]);
-              move(0);
-            }}
-          >
-            Practice again
-          </button>
-        </>
-      )}
+          </>
+        ))}
     </article>
   );
 }

@@ -179,4 +179,6 @@ As a job seeker I can narrow a search using supported preferences. Unsupported r
 
 ### Interview practice from a saved job
 
-A candidate can open Prepare from chat or a saved application, compare requirements with verified profile details and rehearse a project or behavioral question. Show missing support as uncertain. Keep drafts and self-assessment in page memory only. Closing practice clears progress.
+A candidate can open Prepare from chat or a saved application, compare requirements with verified profile details and rehearse a project or behavioral question. Show missing support as uncertain. Keep drafts in page memory only. Save self-assessment ratings against a fingerprint of the questions. Resume when questions still match and clear ratings on restart of practice or job deletion.
+
+A candidate can run one public search or schedule recurring local checks without Chrome, inspect current matches and pause or clear the schedule. Discovery never submits forms. Hosted accounts support on-demand searches. The local server must stay running for recurrence. The data directory backup includes searches and practice ratings, which are excluded from JSON exports.

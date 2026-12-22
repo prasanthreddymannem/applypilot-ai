@@ -23,7 +23,7 @@ def test_m1_adoption(tmp_path):
     client = client_for(tmp_path)
     assert len(client.get("evidence/"+key).json()) == 2
     assert db.execute("SELECT * FROM revisions").fetchall() == original
-    assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("m5",)
+    assert db.execute("SELECT version_num FROM alembic_version").fetchone() == ("m6",)
     backup = sqlite3.connect(next(tmp_path.glob("pre-m2-*.sqlite3")))
     assert backup.execute("PRAGMA user_version").fetchone() == (1,)
     assert backup.execute("SELECT * FROM revisions").fetchall() == original
