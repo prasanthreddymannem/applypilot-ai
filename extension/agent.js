@@ -141,27 +141,44 @@ export function relevant(goal, item) {
     )
   );
 }
+export function payStatus(goal, job) {
+  const bands = [
+    ...(job.posting || "")
+      .toLowerCase()
+      .matchAll(
+        /\b(?:salary|compensation|ctc|pay)\s*[:\-]?\s*(?:₹|inr|rs\.?)?\s*(\d{1,3}(?:\.\d+)?)\s*(?:(?:-|\u2013|to)\s*(\d{1,3}(?:\.\d+)?)\s*)?lpa\b/g,
+      ),
+  ];
+  if (!bands.length || bands.some((m) => m[2] && +m[2] < +m[1]))
+    return "unknown";
+  if (!goal.minimum) return "listed";
+  if (bands.every((m) => Number(m[2] || m[1]) < goal.minimum)) return "below";
+  return bands.every((m) => +m[1] >= goal.minimum) ? "meets" : "overlap";
+}
+export function rationale(goal, job, fit) {
+  const pay = payStatus(goal, job);
+  return [
+    ...(goal.minimum
+      ? [
+          {
+            unknown: "Pay unknown",
+            meets: "Pay meets minimum",
+            overlap: "Pay range overlaps minimum",
+            below: "Below minimum",
+          }[pay],
+        ]
+      : []),
+    ...(fit.preferences || []),
+    ...(fit.checks || []),
+  ];
+}
 export function constraints(goal, job, fit) {
   const body = [job.role, job.location, job.posting]
     .join(" ")
     .toLowerCase()
     .replace(/on[ -]site/g, "onsite");
   if (goal.skill && !words(body).includes(goal.skill)) return false;
-  if (goal.minimum) {
-    const bands = [
-      ...body.matchAll(
-        /\b(?:salary|compensation|ctc|pay)\s*[:\-]?\s*(?:₹|inr|rs\.?)?\s*(\d{1,3}(?:\.\d+)?)\s*(?:(?:-|–|to)\s*(\d{1,3}(?:\.\d+)?)\s*)?lpa\b/g,
-      ),
-    ];
-    if (
-      !bands.length ||
-      bands.some(
-        (m) =>
-          Number(m[1]) < goal.minimum || (m[2] && Number(m[2]) < Number(m[1])),
-      )
-    )
-      return false;
-  }
+  if (payStatus(goal, job) === "below") return false;
   if (
     goal.mode &&
     (!words(body).includes(goal.mode.replace("-", "")) ||
@@ -226,7 +243,7 @@ export async function shortlist(goal, sources, tools) {
   const ranked = [];
   let reads = 0,
     excluded = 0;
-  while (reads < 6 && ranked.length < 3 && pool.some((group) => group.length)) {
+  while (reads < 6 && pool.some((group) => group.length)) {
     for (const group of pool) {
       const item = group.shift();
       const url = canonical(item?.url);
@@ -246,16 +263,29 @@ export async function shortlist(goal, sources, tools) {
           );
         }
       }
-      if (reads === 6 || ranked.length === 3) break;
+      if (reads === 6) break;
     }
   }
+  await checkpoint(
+    "Ranking " +
+      ranked.length +
+      " eligible listings by confirmed requirements, work preferences and known pay.",
+  );
+  check();
+  const payRank = (j) =>
+    goal.minimum
+      ? ({ meets: 0, overlap: 1, unknown: 2 }[payStatus(goal, j.job)] ?? 3)
+      : 0;
   ranked.sort(
     (a, b) =>
+      (a.fit.conflicts || 0) - (b.fit.conflicts || 0) ||
       (a.fit.checks?.length || 0) - (b.fit.checks?.length || 0) ||
       b.fit.matched - a.fit.matched ||
+      payRank(a) - payRank(b) ||
+      (b.fit.preferenceHits || 0) - (a.fit.preferenceHits || 0) ||
       a.fit.missing - b.fit.missing,
   );
-  return { ranked, failures, excluded };
+  return { ranked: ranked.slice(0, 3), failures, excluded };
 }
 
 export function taskReport(task, running) {
@@ -492,8 +522,8 @@ export function mountAgent({
         task.urls.length +
         ". " +
         counts +
-        (fit.checks?.length
-          ? " Review first: " + fit.checks.join(". ") + "."
+        (rationale(task, job, fit).length
+          ? " " + rationale(task, job, fit).join(". ") + "."
           : "") +
         " Check the posting below and choose Queue and analyze, or type next.",
       "posting",

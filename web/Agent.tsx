@@ -26,7 +26,14 @@ type Panel = {
   goal: string;
   events: string[];
 };
-type Job = { id: string; label: string; state: string; review?: string };
+type PendingQuestion = { label: string; limit: number };
+type Job = {
+  id: string;
+  label: string;
+  state: string;
+  review?: string;
+  questions?: PendingQuestion[];
+};
 type Status = {
   panel: Panel | null;
   jobs: Job[];
@@ -60,6 +67,115 @@ const steps: Record<string, string> = {
   done: "Search complete",
   blocked: "Check the job",
 };
+function AnswerHere({
+  job,
+  question,
+  api,
+}: {
+  job: Job;
+  question: PendingQuestion;
+  api: Props["api"];
+}) {
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [key] = useState(() => crypto.randomUUID());
+  const [sources, setSources] = useState<Record<string, number>>({});
+  const [reuse, setReuse] = useState(false);
+  const path = "applications/" + job.id + "/questions/";
+  async function perform(save: boolean) {
+    setBusy(true);
+    try {
+      const body = { question: question.label, limit: question.limit };
+      if (save) {
+        if (/password|api.?key|AIza|one.time code/i.test(text))
+          throw Error("Keep credentials out of answers.");
+        await api(
+          path + key,
+          "PUT",
+          {
+            ...body,
+            text,
+            sources,
+            approved: true,
+            reusable: reuse,
+            origin: Object.keys(sources).length
+              ? "Assembled from evidence"
+              : "Written by you",
+          },
+          { "If-Match": "0" },
+        );
+        setStatus("Approved. Rescan the open form to preview your answer.");
+      } else {
+        const draft = await api(path + "compose", "POST", body);
+        setSources(draft.sources);
+        setText(draft.text);
+        setStatus(
+          "Check these verified examples · " +
+            draft.evidence
+              .map((item: { title: string }) => item.title)
+              .join(", "),
+        );
+      }
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      <label>
+        Required question from the employer
+        <strong>{question.label}</strong>
+        <textarea
+          value={text}
+          disabled={busy}
+          maxLength={question.limit}
+          onChange={(e) => {
+            setText(e.target.value);
+            setReview(false);
+            setReuse(false);
+          }}
+        />
+      </label>
+      {status && <small role="status">{status}</small>}
+      {!text && (
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => perform(false)}
+        >
+          Draft from verified examples
+        </button>
+      )}
+      {text.trim() && (
+        <>
+          {Object.keys(sources).length > 0 && (
+            <label>
+              <input
+                type="checkbox"
+                checked={reuse}
+                onChange={(e) => setReuse(e.target.checked)}
+              />{" "}
+              Suggest on similar questions
+            </label>
+          )}
+          <button
+            disabled={busy || text.length > question.limit}
+            onClick={() => (review ? perform(true) : setReview(true))}
+          >
+            {review
+              ? "I checked the facts. Approve for this job"
+              : "Review answer"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Agent({
   api,
   rows,
@@ -73,6 +189,7 @@ export function Agent({
   const [fact, setFact] = useState<{ field: string; answer: string } | null>(
     null,
   );
+  const [requested, setRequested] = useState("");
   const [undo, setUndo] = useState("");
   async function confirmFact(remove = false) {
     if (sending) return;
@@ -212,6 +329,17 @@ export function Agent({
   async function submit() {
     const value = draft.trim();
     if (!value || sending) return;
+    if (requested) {
+      if (/AIza|api key|password|one.time code/i.test(value)) {
+        setDraft("");
+        say("Keep passwords and codes out of chat.");
+        return;
+      }
+      setFact({ field: requested, answer: value });
+      setRequested("");
+      setDraft("");
+      return;
+    }
     if (
       /^https:\/\/(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co)\//i.test(
         value,
@@ -526,6 +654,59 @@ export function Agent({
                   <div key={j.id} className="matchCard">
                     <strong>{j.label}</strong>
                     <p>{j.review}</p>
+                    {j.questions?.map((q) => (
+                      <AnswerHere
+                        key={q.label}
+                        question={q}
+                        job={j}
+                        api={api}
+                      />
+                    ))}
+                    {!!j.questions?.length && (
+                      <small>
+                        After approval, rescan the form in Chrome to preview
+                        your answer.
+                      </small>
+                    )}
+                    {(j.review?.split("Check ")[1] || "")
+                      .replace(/\.$/, "")
+                      .split(", ")
+                      .filter(
+                        (field) =>
+                          [
+                            "first name",
+                            "last name",
+                            "full name",
+                            "city",
+                            "state",
+                            "country",
+                            "email",
+                            "phone",
+                            "postal code",
+                            "github",
+                            "linkedin",
+                            "website",
+                            "portfolio",
+                          ].includes(field) &&
+                          !rows.some(
+                            (r) =>
+                              r.kind === "Contact" &&
+                              r.context.toLowerCase() === field,
+                          ),
+                      )
+                      .map((field) => (
+                        <button
+                          key={field}
+                          disabled={sending || !!fact || !!requested}
+                          className="secondary"
+                          onClick={() => {
+                            setRequested(field);
+                            setDraft("");
+                          }}
+                        >
+                          Answer here · {field}
+                        </button>
+                      ))}
                     <div className="quickReplies">
                       <button
                         disabled={!ready}
@@ -579,6 +760,21 @@ export function Agent({
               {state?.feedback && <p role="alert">{state.feedback}</p>}
               {error && <p role="alert">{error}</p>}
             </div>
+            {requested && (
+              <div>
+                What is your {requested}? Your answer stays out of the
+                transcript. Review before saving, then rescan the form.
+                <button
+                  className="plain"
+                  onClick={() => {
+                    setRequested("");
+                    setDraft("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
             <form
               className="compose"
               onSubmit={(e) => {
@@ -692,8 +888,8 @@ export function Agent({
                   {p.goal && p.label && <small>{p.goal}</small>}
                   {p.goal.includes(" LPA") && (
                     <small>
-                      Only postings with an explicit LPA pay floor are
-                      considered. Unknown pay is excluded.
+                      Undisclosed pay stays eligible. Confirm overlapping ranges
+                      before accepting an offer.
                     </small>
                   )}
                   <small>{p.boards} watched boards</small>

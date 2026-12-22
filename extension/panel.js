@@ -36,12 +36,12 @@ async function send(action, extra = {}) {
   return value;
 }
 async function run(fn) {
-  message("Working locally…");
+  message("Working…");
   $("agent").inert = true;
   document.querySelector("main").inert = true;
   try {
     await fn();
-    if ($("message").textContent === "Working locally…") message("");
+    if ($("message").textContent === "Working…") message("");
   } catch (e) {
     message(e.message, true);
   } finally {
@@ -303,11 +303,111 @@ function count() {
   $("fill").disabled = !n;
   $("fill").textContent = "Fill selected (" + n + ")";
 }
-async function scan(work = {}) {
+async function scan(work = {}, mapping) {
   $("preview").hidden = true;
-  const data = await send("scan", { work });
+  const data = await send("scan", { work, mapping });
   preview = data.preview;
-  $("site").textContent = data.site + " · Standard fields only";
+  $("site").textContent = data.site;
+  const hints = $("interpretation");
+  hints.replaceChildren();
+  const unknown = data.layout
+    .flatMap((row, index) =>
+      row.assignable && !row.mapped && row.kind !== "month"
+        ? [
+            {
+              index,
+              box: row.box,
+              kind: row.kind,
+              required: row.required,
+              accessible: row.accessible,
+            },
+          ]
+        : [],
+    )
+    .slice(0, 60);
+  hints.hidden = !unknown.length;
+  if (unknown.length) {
+    const picks = new Map();
+    node(hints, "summary", "Review unfamiliar fields (" + unknown.length + ")");
+    node(
+      hints,
+      "small",
+      "Choose meanings yourself or request suggestions. Confirm each mapping before selecting values.",
+    );
+    const visual = node(
+      hints,
+      "label",
+      "Include layout image from active tab",
+      "choice",
+    );
+    const box = node(visual, "input", "");
+    box.type = "checkbox";
+    const ask = node(
+      hints,
+      "button",
+      "Suggest meanings with Gemini",
+      "secondary",
+    );
+    for (const item of unknown) {
+      const label = node(hints, "label", data.controls[item.index].label);
+      const pick = node(label, "select", "");
+      node(pick, "option", "Leave unchanged").value = "";
+      for (const name of [
+        "first name",
+        "last name",
+        "full name",
+        "city",
+        "country",
+        "email",
+        "phone",
+        "linkedin",
+        "github",
+        "portfolio",
+        "website",
+        "degree",
+        "school",
+        "question",
+      ])
+        node(pick, "option", name).value = name;
+      picks.set(item.index, pick);
+    }
+    ask.onclick = () =>
+      run(async () => {
+        if (
+          !confirm(
+            "Send filtered label keywords, control types, accessibility flags and positions to Gemini? Google may retain them and human reviewers may see them. " +
+              (box.checked
+                ? "Chrome captures this tab locally. Only a diagram of field shapes and light or dark fills leaves the computer."
+                : "No screenshot will be taken."),
+          )
+        )
+          return;
+        message("Requesting field suggestions from Gemini…");
+        const result = await send("interpret", {
+          layout: unknown,
+          visual: box.checked,
+        });
+        for (const hint of result.suggestions) {
+          const pick = picks.get(hint.index);
+          if (pick && !pick.value) pick.value = hint.field;
+        }
+        message(
+          result.suggestions.length
+            ? "Check the suggested meanings before confirming."
+            : "No confident suggestions. Choose manually.",
+        );
+      });
+    node(hints, "button", "Confirm meanings and refresh preview").onclick =
+      () =>
+        run(async () => {
+          const chosen = Object.fromEntries(
+            [...picks].filter(([, s]) => s.value).map(([i, s]) => [i, s.value]),
+          );
+          if (!Object.keys(chosen).length)
+            throw Error("Choose a meaning first.");
+          await scan(work, chosen);
+        });
+  }
   $("fields").replaceChildren();
   const sections = new Set(
     data.controls
@@ -346,6 +446,16 @@ async function scan(work = {}) {
       const check = node(row, "input", "");
       check.type = "checkbox";
       check.value = i;
+      if (data.layout[i].mapped || data.layout[i].kind === "combobox") {
+        check.dataset.individual = "true";
+        node(
+          card,
+          "small",
+          data.layout[i].mapped
+            ? "Confirmed interpretation. Select individually."
+            : "Custom dropdown. Check the selection on site. Undo manually.",
+        );
+      }
       if (
         [
           "notice period",
@@ -507,6 +617,41 @@ async function review(i, field, value) {
   const root = $("support");
   root.replaceChildren();
   if (data.clarification) node(root, "p", data.clarification);
+  if (!field.options.length && data.intent !== "Personal terms") {
+    for (const consent of [false, true]) {
+      node(
+        root,
+        "button",
+        consent
+          ? "Let Gemini select verified examples"
+          : "Draft from verified examples",
+        "secondary",
+      ).onclick = () =>
+        run(async () => {
+          if ($("response").value && !confirm("Replace the current text?"))
+            return;
+          if (
+            consent &&
+            !confirm(
+              "Send predefined skill and topic tags to Gemini? Google may retain them and human reviewers may read them. Your original text stays local.",
+            )
+          )
+            return;
+          const draft = await send("compose", { index: i, consent });
+          sources = draft.sources;
+          parentAnswer = null;
+          $("response").value = draft.text;
+          $("response").oninput();
+          node(
+            root,
+            "p",
+            draft.provider +
+              " · " +
+              draft.evidence.map((x) => x.title).join(", "),
+          );
+        });
+    }
+  }
   node(
     root,
     "small",

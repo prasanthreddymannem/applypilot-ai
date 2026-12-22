@@ -181,8 +181,31 @@ console.log(
 );
 
 const payGoal = instruction("Java jobs in Hyd, minimum 6 LPA");
-assert.equal(payGoal.location,"hyderabad");
-assert.equal(payGoal.minimum,6);
-for (const [posting,accepted] of [["CTC: 6 - 9 LPA",true],["Salary 5 to 10 LPA",false],["Competitive compensation",false],["Bonus 10 LPA",false]]){
-  assert.equal(constraints(payGoal,{role:"Java",posting},{}),accepted);
+assert.equal(payGoal.location, "hyderabad");
+assert.equal(payGoal.minimum, 6);
+for (const [posting, accepted] of [
+  ["CTC: 6 - 9 LPA", true],
+  ["Salary 5 to 10 LPA", true],
+  ["Salary 4 to 5 LPA", false],
+  ["Competitive compensation", true],
+  ["Bonus 10 LPA", true],
+]) {
+  assert.equal(constraints(payGoal, { role: "Java", posting }, {}), accepted);
 }
+
+const rankedPay = await shortlist({ ...goal, minimum: 6 }, sources, {
+  ...tools,
+  read: async (url) =>
+    url === board
+      ? jobs
+      : jobs
+          .filter((j) => j.url === url)
+          .map((j) => ({
+            ...j,
+            posting: j.url.endsWith("5") ? "Salary: 8 LPA" : "Pay negotiable",
+          })),
+  assess: async () => ({ matched: 2, missing: 0 }),
+});
+assert.equal(rankedPay.ranked[0].url, jobs[5].url);
+assert.equal(rankedPay.ranked.length, 3);
+console.log("Unknown pay retained and confirmed pay ranked first");

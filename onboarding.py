@@ -233,27 +233,65 @@ def install_setup(app, engine, api, folder):
             db.exec_driver_sql("DELETE FROM conversation WHERE id NOT IN "
                                "(SELECT id FROM conversation ORDER BY id DESC LIMIT 40)")
 
-    @app.post(api + "/agent/plan")
-    def plan(body: PlanRequest):
+    def with_model(callback, hard=False):
         with lock:
             try:
                 key = vault().get_password("ApplyPilot", account)
                 if not key:
                     return {"tool": "local"}
                 with engine.begin() as db:
-                    model, retry = db.exec_driver_sql(
-                        "SELECT lite,retry_after FROM assistant_settings").one()
+                    lite, flash, retry = db.exec_driver_sql(
+                        "SELECT lite,flash,retry_after FROM assistant_settings").one()
+                    model = flash if hard else lite
                     if retry > time.time():
                         return {"tool": "local"}
                     db.exec_driver_sql("INSERT INTO assistant_usage VALUES(?,1) ON CONFLICT(day) "
                                        "DO UPDATE SET attempts=attempts+1", (date.today().isoformat(),))
-                return propose(key, model, body)
+                return callback(key, model)
             except Exception as exc:
                 if getattr(exc, "code", None) == 429:
                     with engine.begin() as db:
                         db.exec_driver_sql("UPDATE assistant_settings SET retry_after=?",
                                            (int(time.time()) + 300,))
                 return {"tool": "local"}
+
+    @app.post(api + "/agent/plan")
+    def plan(body: PlanRequest):
+        return with_model(lambda key, model: propose(key, model, body))
+
+    # Cache only bounded decisions, never source text, screenshot bytes or keys.
+    decisions = {}
+
+    def reason(prompt, payload, schema, *, hard=False, image=None):
+        data = json.dumps(payload, sort_keys=True)
+        digest = hashlib.sha256((prompt+data).encode() + (image or b"")).digest()
+
+        def ask(key, model):
+            from google import genai
+            from google.genai import types
+            opts = types.HttpOptions(base_url="https://generativelanguage.googleapis.com",
+                                     timeout=18000, retry_options=types.HttpRetryOptions(attempts=1))
+            content = [data]
+            if image:
+                content.append(types.Part.from_bytes(data=image, mime_type="image/png"))
+            with genai.Client(vertexai=False, api_key=key, http_options=opts) as client:
+                result = client.models.generate_content(model=model, contents=content,
+                    config=types.GenerateContentConfig(temperature=0, system_instruction=prompt,
+                        response_mime_type="application/json", response_json_schema=schema))
+            return json.loads(result.text)
+
+        cached = decisions.get(digest)
+        if cached and time.monotonic() - cached[0] < 600:
+            return cached[1]
+        result = with_model(ask, hard)
+        if isinstance(result, dict) and "tool" not in result:
+            if len(decisions) >= 48:
+                decisions.pop(next(iter(decisions)), None)
+            decisions[digest] = (time.monotonic(), result)
+            return result
+        return {}
+
+    app.state.reason = reason
 
     @app.get(api + "/resumes")
     def resumes():
@@ -298,6 +336,7 @@ def install_setup(app, engine, api, folder):
         with lock:
             try:
                 vault().delete_password("ApplyPilot", account)
+                decisions.clear()
             except Exception:
                 raise HTTPException(503, "Could not remove the key. Check your OS credential store.") from None
 

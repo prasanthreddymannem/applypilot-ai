@@ -223,22 +223,44 @@ export async function formEngine(command, payload = {}) {
       fields.push(names[normalize(placeholder)]);
     if (el.type === "email") fields.push("email");
     if (el.type === "tel") fields.push("phone");
-    const options = radio
-      ? controls.map(
-          (n) =>
-            textLabel(n) ||
-            n.getAttribute("aria-label") ||
-            accessible(n) ||
-            n.value,
-        )
-      : el.tagName === "SELECT"
-        ? [...el.options]
-            .filter((o) => o.value && !o.disabled)
-            .map((o) => o.text.trim())
+    const combo = el.getAttribute("role") === "combobox";
+    const list =
+      combo && document.getElementById(el.getAttribute("aria-controls") || "");
+    const choices =
+      list &&
+      list.matches("[role=listbox]") &&
+      !list.matches("[aria-multiselectable=true]")
+        ? [...list.querySelectorAll("[role=option]")].filter(
+            (o) =>
+              !o.closest(
+                '[aria-disabled=true],button,a,input,label,[onclick*="submit" i]',
+              ) &&
+              !o.querySelector("a,button,input") &&
+              o.textContent.trim(),
+          )
         : [];
+    const options = combo
+      ? choices.map((o) => o.textContent.trim())
+      : radio
+        ? controls.map(
+            (n) =>
+              textLabel(n) ||
+              n.getAttribute("aria-label") ||
+              accessible(n) ||
+              n.value,
+          )
+        : el.tagName === "SELECT"
+          ? [...el.options]
+              .filter((o) => o.value && !o.disabled)
+              .map((o) => o.text.trim())
+          : [];
     let field = fields[0] || "";
     let reason = "";
     const fingerprint = [
+      combo,
+      el.getAttribute("aria-controls"),
+      el.required,
+      el.getAttribute("aria-required"),
       el.type,
       el.name,
       el.id,
@@ -299,7 +321,11 @@ export async function formEngine(command, payload = {}) {
         "select-one",
         "radio",
       ].includes(el.type) ||
-      el.getAttribute("role") === "combobox" ||
+      (combo &&
+        (el.type !== "text" ||
+          !choices.length ||
+          choices.some((o) => o.getAttribute("aria-selected") === "true") ||
+          new Set(options.map(normalize)).size !== options.length)) ||
       el.hasAttribute("list")
     )
       reason = "Unsupported control";
@@ -331,15 +357,33 @@ export async function formEngine(command, payload = {}) {
       field = "question";
     else if (!field) reason = "Unrecognized field";
     if (reason || typeof field !== "string") field = "";
+    const signature = JSON.stringify(fingerprint);
+    const mapped = state.mapping?.get(el);
+    const unknown = reason === "Unrecognized field" || field === "question";
+    const assignable =
+      unknown &&
+      !radio &&
+      !section &&
+      labels.length > 0 &&
+      !current &&
+      !el.value;
+    if (assignable && mapped?.signature === signature) {
+      reason = "";
+      field = mapped.field;
+    }
     return {
       el,
       controls,
-      signature: JSON.stringify(fingerprint),
+      signature,
+      assignable,
+      combo,
+      choices,
       descriptor: {
         field,
         label,
         section,
         options: field ? options : [],
+        required: el.required || el.getAttribute("aria-required") === "true",
         limit: el.maxLength > 0 ? Math.min(el.maxLength, 12000) : 12000,
       },
       reason,
@@ -428,6 +472,37 @@ export async function formEngine(command, payload = {}) {
   if (command === "scan") {
     if (payload.expectedUrl && location.href !== payload.expectedUrl)
       return { error: "Page changed. Scan again." };
+    const allowed = new Set([
+      "first name",
+      "last name",
+      "full name",
+      "city",
+      "country",
+      "email",
+      "phone",
+      "linkedin",
+      "github",
+      "portfolio",
+      "website",
+      "degree",
+      "school",
+      "question",
+    ]);
+    if (payload.mapping) {
+      if (payload.prior !== state.nonce || location.href !== state.url)
+        return { error: "Page changed. Scan again." };
+      for (const [idx, field] of Object.entries(payload.mapping)) {
+        const old = state.items[idx];
+        if (
+          !old?.assignable ||
+          !allowed.has(field) ||
+          !old.el.isConnected ||
+          describe(old.el).signature !== old.signature
+        )
+          return { error: "The field changed. Scan again." };
+        state.mapping.set(old.el, { signature: old.signature, field });
+      }
+    } else state.mapping = new Map();
     const items = scan();
     const nonce = crypto.randomUUID();
     Object.assign(state, { items, nonce, url: location.href });
@@ -436,6 +511,29 @@ export async function formEngine(command, payload = {}) {
       site: location.origin,
       controls: items.map((i) => i.descriptor),
       reasons: items.map((i) => i.reason),
+      layout: items.map(({ el, assignable, combo, reason, signature }) => {
+        const rect = el.getBoundingClientRect();
+        const scale = (n, max) =>
+          Math.max(0, Math.min(100, Math.round((n * 100) / max)));
+        return {
+          assignable:
+            !!assignable && (!reason || reason === "Unrecognized field"),
+          mapped: state.mapping.get(el)?.signature === signature,
+          kind: combo ? "combobox" : el.type,
+          required: el.required || el.getAttribute("aria-required") === "true",
+          accessible: !!(
+            el.labels?.length ||
+            accessible(el) ||
+            el.getAttribute("aria-label")
+          ),
+          box: [
+            scale(rect.left, innerWidth),
+            scale(rect.top, innerHeight),
+            scale(rect.right, innerWidth),
+            scale(rect.bottom, innerHeight),
+          ],
+        };
+      }),
     };
   }
   if (
@@ -476,10 +574,36 @@ export async function formEngine(command, payload = {}) {
     }
     if (!target || !visible(target)) continue;
     const before = read(target);
-    write(target, next);
+    if (item.combo) {
+      // An ARIA selection must be a unique mounted option for this exact input.
+      const option = item.choices[item.descriptor.options.indexOf(value)];
+      if (
+        !option ||
+        option !== old.choices[item.descriptor.options.indexOf(value)]
+      )
+        continue;
+      if (!visible(option)) {
+        target.focus();
+        target.click();
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
+      const now = describe(target);
+      if (
+        !option.isConnected ||
+        !visible(option) ||
+        now.reason ||
+        now.signature !== item.signature ||
+        !now.choices.includes(option) ||
+        location.href !== state.url ||
+        read(target)
+      )
+        continue;
+      option.click();
+    } else write(target, next);
     writes.push({
       idx,
       el: target,
+      combo: item.combo,
       before,
       value: next,
       url: state.url,
@@ -488,12 +612,19 @@ export async function formEngine(command, payload = {}) {
   }
   await new Promise((resolve) => setTimeout(resolve, 300));
   for (const change of writes) {
-    const kept = change.el.isConnected && read(change.el) === change.value;
+    const kept =
+      change.el.isConnected &&
+      read(change.el) === change.value &&
+      location.href === change.url &&
+      change.el.getAttribute("aria-invalid") !== "true" &&
+      (change.combo
+        ? change.el.getAttribute("aria-expanded") !== "true"
+        : describe(change.el).signature === change.signature);
     results[change.idx] =
       kept && change.el.validity.valid
         ? "Filled"
         : "Rejected or changed · check form";
-    if (kept) state.undo.push(change);
+    if (kept && !change.combo) state.undo.push(change);
   }
   return { results };
 }

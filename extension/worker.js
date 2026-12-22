@@ -152,48 +152,60 @@ async function inspectPage(href, file, action, reviewId) {
           .filter(Boolean)
           .every((v) => /^(next|next step|continue)$/i.test(v.trim())),
     );
-    const stages = [
-      ...form.querySelectorAll(
-        '[aria-current="step"],[role="progressbar"],legend,h2,h3',
-      ),
-    ]
-      .filter(visible)
-      .map((e) =>
-        (e.getAttribute("aria-valuetext") || e.innerText || "")
+    function stage() {
+      const values = new Set();
+      for (const el of form.querySelectorAll(
+        '[aria-current="step"],[role="progressbar"],legend,h2,h3,[role=heading]',
+      )) {
+        if (!visible(el)) continue;
+        const label =
+          el.getAttribute("aria-valuetext") ||
+          el.getAttribute("aria-label") ||
+          el.innerText ||
+          "";
+        const match = label
           .trim()
-          .match(/^step\s+(\d+)\s+(of|\/)\s*(\d+)\b/i),
-      )
-      .filter(Boolean);
+          .match(/^(?:step|page|section)\s+(\d+)\s*(?:of|\/)\s*(\d+)\b/i);
+        if (match) values.add(Number(match[1]) + "/" + Number(match[2]));
+        if (
+          el.matches('[aria-current="step"]') &&
+          el.parentElement?.matches('ol,[role="list"]')
+        ) {
+          const steps = [...el.parentElement.children].filter(
+            (item) => item.matches("li,[role=listitem]") && visible(item),
+          );
+          if (steps.includes(el) && steps.length > 1)
+            values.add(steps.indexOf(el) + 1 + "/" + steps.length);
+        }
+      }
+      return values.size === 1 ? [...values][0].split("/").map(Number) : [0, 0];
+    }
+    const [step, total] = stage();
     if (
       buttons.length !== 1 ||
-      stages.length !== 1 ||
-      +stages[0][1] >= +stages[0][3] ||
+      !step ||
+      step >= total ||
+      total > 20 ||
       controls.some(
         (c) => !c.validity.valid || c.getAttribute("aria-invalid") === "true",
       ) ||
       form.querySelector('[aria-busy="true"]')
     )
       return { advanced: false };
-    const step = Number(stages[0][1]);
     if (globalThis.pilotLastStep >= step) return { advanced: false };
     globalThis.pilotLastStep = step;
     buttons[0].click();
     for (let i = 0; i < 16; i++) {
       await new Promise((r) => setTimeout(r, 250));
       if (location.href !== href) break;
-      const next = [
-        ...document.querySelectorAll(
-          'form [aria-current="step"],form [role="progressbar"],form legend,form h2,form h3',
-        ),
-      ]
-        .filter(visible)
-        .some((e) => {
-          const m = (e.getAttribute("aria-valuetext") || e.innerText || "")
-            .trim()
-            .match(/^step\s+(\d+)\s+(?:of|\/)\s*(\d+)\b/i);
-          return m && +m[1] === step + 1 && m[2] === stages[0][3];
-        });
-      if (next) return { advanced: true };
+      if (!form.isConnected) break;
+      const [next, count] = stage();
+      if (
+        next === step + 1 &&
+        count === total &&
+        !form.querySelector("[aria-busy=true]")
+      )
+        return { advanced: true };
     }
     return { error: "Check the next step manually." };
   }
@@ -474,11 +486,19 @@ async function handle(msg, internal = false) {
       return { ...read.result, site: actual.portal };
   }
   if (msg.action === "scan") {
+    if (
+      msg.mapping &&
+      (!scan ||
+        scan.tabId !== tab.id ||
+        scan.preview !== msg.preview ||
+        (queue && scan.documentId !== inspectedDocument))
+    )
+      throw Error("The preview changed. Scan again.");
     const { documentId, result } = await page(
       tab,
       "scan",
-      { expectedUrl: tab.url },
-      inspectedDocument,
+      { expectedUrl: tab.url, mapping: msg.mapping, prior: scan?.nonce },
+      msg.mapping ? scan.documentId : inspectedDocument,
     );
     const { site, nonce, controls, reasons } = result;
     const data = await call(
@@ -495,7 +515,7 @@ async function handle(msg, internal = false) {
     await storage.set({
       scan: { tabId: tab.id, documentId, site, nonce, preview: data.preview },
     });
-    return { site, controls, reasons, ...data };
+    return { site, controls, reasons, layout: result.layout, ...data };
   }
   if (msg.action === "undo") return (await page(tab, "undo")).result;
   if (
@@ -506,6 +526,38 @@ async function handle(msg, internal = false) {
   )
     throw Error("Tab changed. Scan again.");
   const { nonce, site, preview, documentId } = scan;
+  if (msg.action === "interpret") {
+    const layout = msg.layout;
+    if (msg.visual) {
+      const current = await chrome.tabs.get(tab.id);
+      if (!current.active || current.url !== tab.url)
+        throw Error("Return to the scanned tab.");
+      const png = await chrome.tabs.captureVisibleTab(tab.windowId, {
+        format: "png",
+      });
+      const image = await createImageBitmap(await (await fetch(png)).blob());
+      const ctx = new OffscreenCanvas(100, 100).getContext("2d");
+      ctx.drawImage(image, 0, 0, 100, 100);
+      image.close();
+      // Collapse each field to a single light/dark bit. Never forward page pixels.
+      for (const item of layout) {
+        const [x, y, r, b] = item.box;
+        if (r <= x || b <= y) continue;
+        const pixels = ctx.getImageData(x, y, r - x, b - y).data;
+        let sum = 0;
+        for (let i = 0; i < pixels.length; i += 4)
+          sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+        item.dark = sum < pixels.length * 96;
+      }
+    }
+    return call("interpret", { preview, layout, consent: true }, token);
+  }
+  if (msg.action === "compose")
+    return call(
+      "compose",
+      { preview, index: msg.index, consent: msg.consent === true },
+      token,
+    );
   if (msg.action === "review")
     return call("questions", { preview, index: msg.index }, token);
   if (msg.action === "approve")
@@ -608,18 +660,39 @@ async function prepareInTab({ job, file, notice, check }, send) {
     check();
     filled += result.filled;
     const { missing } = result.report;
+    const unresolved = result.remaining.controls.flatMap((control, i) =>
+      result.remaining.layout[i].required &&
+      routine.has(control.field) &&
+      !result.remaining.reasons[i] &&
+      !result.remaining.values[i]?.value
+        ? [control.field]
+        : [],
+    );
     const fields = Array.from(
       new Set(
-        missing
+        [...missing, ...unresolved]
           .map((label) => label.toLowerCase().trim())
           .filter((f) => routine.has(f)),
       ),
     ).slice(0, 3);
-    if (missing.length || step === 4 || !(await tool("nextStep")).advanced)
+    const waiting = result.remaining.controls.some(
+      (c, i) =>
+        c.field === "question" &&
+        !result.remaining.values[i]?.value &&
+        result.remaining.layout[i].required,
+    );
+    if (
+      missing.length ||
+      waiting ||
+      unresolved.length ||
+      step === 4 ||
+      !(await tool("nextStep")).advanced
+    )
       return {
         filled,
-        missing: missing.length,
+        missing: Math.max(missing.length, unresolved.length),
         fields,
+        waiting,
         unattached: !!file && !uploaded,
       };
     notice("Verified next page. Checking the new fields.");

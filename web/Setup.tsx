@@ -572,7 +572,7 @@ export function Setup({
                   />
                 </label>
                 <label>
-                  Flash model for later use (untested)
+                  Flash model for optional draft selection
                   <input
                     value={settings.flash}
                     onChange={(e) =>

@@ -194,6 +194,53 @@ export function Questions({ id, api, active, onDirty }: Props) {
     });
     editor.current?.focus();
   }
+  const [useGemini, setUseGemini] = useState(false);
+  function compose(letter: boolean) {
+    const question = letter ? "Cover letter" : draft.question.trim();
+    if (
+      draft.text &&
+      !confirm(
+        "Replace the current draft? Saved answers will remain in history.",
+      )
+    )
+      return;
+    void run(async () => {
+      const next = letter ? { ...empty, question, limit: 4000 } : draft;
+      const result = await api(path + "/compose", "POST", {
+        question,
+        limit: next.limit,
+        gemini: useGemini,
+      });
+      if (letter) {
+        setKey(crypto.randomUUID());
+        setVersions([]);
+      }
+      setReview({
+        evidence: result.evidence,
+        starter: null,
+        context: [],
+        intent: question,
+        clarification: "",
+        previous: [],
+        semantic: false,
+      });
+      setDraft({
+        ...next,
+        question,
+        text: result.text,
+        sources: result.sources,
+        origin: "Assembled from evidence",
+        parent: null,
+        approved: false,
+        reusable: false,
+      });
+      setDirty(true);
+      setConfirmed(false);
+      setNotice(
+        result.provider + ". Check the wording and job fit before approval.",
+      );
+    });
+  }
   async function save(approved: boolean) {
     const { version, stale, updated, ...body } = draft;
     const saved = await api(
@@ -291,6 +338,33 @@ export function Questions({ id, api, active, onDirty }: Props) {
           <button disabled={busy}>
             <Search size={16} />
             {busy ? "Checking…" : "Find evidence"}
+          </button>
+        </div>
+        <label>
+          <input
+            type="checkbox"
+            checked={useGemini}
+            onChange={(e) => setUseGemini(e.target.checked)}
+          />{" "}
+          Use Gemini to select examples. Only predefined skill and topic tags
+          are sent. Google may retain or review them.
+        </label>
+        <div className="top">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || draft.question.trim().length < 3}
+            onClick={() => compose(false)}
+          >
+            Draft from verified examples
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => compose(true)}
+          >
+            Draft cover letter
           </button>
         </div>
       </form>

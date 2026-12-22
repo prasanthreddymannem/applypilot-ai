@@ -3,6 +3,18 @@ from uuid import uuid4
 from pairing import Scan, suggestions
 
 
+def test_form_reasoning_privacy_and_preferences():
+    from pairing import field_tags, diagram, Layout
+    from matching import preferences
+    assert field_tags("primary phone 555 secret @ example.org") == ["primary", "phone"]
+    item = Layout(index=0, kind="text", accessible=True, required=True, box=(10, 10, 90, 20), dark=False)
+    assert diagram([item])[1:4] == b"PNG"
+    notice = dict(kind="Contact", title="30 days", context="notice period", private=False, status="Verified")
+    assert preferences("Join within 14 days", [notice])["conflicts"] == 1
+    assert preferences("Join within 45 days", [notice])["preferenceHits"] == 1
+    assert not preferences("Join within 14 days", [dict(notice, private=True)])["conflicts"]
+
+
 def test_only_unambiguous_reusable_question_with_profile_consent():
     question = "Describe a debugging challenge"
     scan = Scan(site="https://example.org", nonce=uuid4(),

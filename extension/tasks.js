@@ -1,4 +1,10 @@
-import { canonical, constraints, relevant, shortlist } from "./agent.js";
+import {
+  canonical,
+  constraints,
+  relevant,
+  shortlist,
+  rationale,
+} from "./agent.js";
 import { boardLink, postings } from "./boards.js";
 
 export const defaults = [
@@ -52,7 +58,7 @@ export async function discover(task, { check, record, send }) {
         : excluded
           ? "No new matches after checking preferences and experience."
           : task.minimum
-            ? "No new match with confirmed minimum pay."
+            ? "No matches after checking location, experience and published pay."
             : "No new matches. Try a broader role or location.",
       "search",
     );
@@ -69,7 +75,7 @@ export async function discover(task, { check, record, send }) {
       fit: [
         fit.matched + " matched",
         fit.missing + " missing",
-        ...(fit.checks || []),
+        ...rationale(task, job, fit),
       ].join(", "),
     })),
   );
@@ -157,6 +163,9 @@ export async function executeBatch(
               result.filled +
               " fields verified. " +
               (result.unattached ? "Attach resume manually. " : "") +
+              (result.waiting
+                ? "Review a required screening answer in Chrome. "
+                : "") +
               (result.missing
                 ? "Please complete " +
                   result.missing +
@@ -172,9 +181,12 @@ export async function executeBatch(
       check();
       item.state = /verification|sign.in|captcha|login/i.test(error.message)
         ? "Please complete sign-in or verification in Chrome and check this job."
-        : "Could not verify this step. Check the form and Jobs manually. No automatic retry.";
+        : /reject|changed|replaced/i.test(error.message)
+          ? "A value changed or the page replaced a field. Rescan in Chrome before sharing again."
+          : "Could not verify this step. Check the form and Jobs manually. No automatic retry.";
     }
     check();
+    item.state = item.state.slice(0, 200);
     await record(item.label.slice(0, 140) + " · " + item.state, "browser");
   }
   await record(

@@ -140,6 +140,46 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await dashboard.goto("http://127.0.0.1:18767");
     await dashboard.getByText("Chrome connected").waitFor({ timeout: 20000 });
 
+    const fields = await browser.newPage();
+    await fields.route("http://127.0.0.1:18767/controls", (r) =>
+      r.fulfill({ contentType: "text/html", body: "<main></main>" }),
+    );
+    await fields.goto("http://127.0.0.1:18767/controls");
+    await fields.setContent(
+      '<input aria-label="Town where based"><input aria-label="Visa status"><input role="combobox" aria-label="City" aria-controls="locations"><div role="listbox" id="locations"><div role="option" onclick="document.querySelector(&quot;[role=combobox]&quot;).value=this.innerText">Pune</div></div>',
+    );
+    await fields.evaluate(
+      "globalThis.applyScan=(" + formEngine.toString() + ");void 0",
+    );
+    const initial = await fields.evaluate(formEngine, "scan");
+    assert.equal(initial.layout[0].assignable, true);
+    assert.equal(initial.layout[1].assignable, false);
+    assert.equal(initial.controls[2].field, "city");
+    const override = await fields.evaluate(
+      async (nonce) =>
+        globalThis.applyScan("scan", {
+          prior: nonce,
+          mapping: { 0: "first name" },
+        }),
+      initial.nonce,
+    );
+    assert.equal(override.controls[0].field, "first name");
+    await fields
+      .locator("input")
+      .first()
+      .evaluate((el) => el.setAttribute("aria-label", "Salary"));
+    const wrote = await fields.evaluate(
+      (nonce) =>
+        globalThis.applyScan("fill", {
+          nonce,
+          values: { 0: "Example", 2: "Pune" },
+        }),
+      override.nonce,
+    );
+    assert.equal(wrote.results[2], "Filled");
+    assert.equal(await fields.locator("input").first().inputValue(), "");
+    await fields.close();
+    console.log("Custom dropdown and changed-field rejection passed");
     const board = "https://job-boards.greenhouse.test";
     const posting = {
       id: 77,
@@ -165,7 +205,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
           contentType: "text/html",
           body:
             '<form onsubmit="window.sent=true;return false"><h2>Step 1 of 2</h2><input required aria-label="Your first name" id="first">' +
-            '<button type="button" onclick="window.firstValue=document.querySelector(&quot;#first&quot;).value; this.form.innerHTML=&quot;<h2>Step 2 of 2</h2><input required type=email><label>Resume<input type=file id=resume required></label><button>Submit</button>&quot;">Next step</button></form>',
+            '<button type="button" onclick="window.firstValue=document.querySelector(&quot;#first&quot;).value; this.form.innerHTML=&quot;<h2>Step 2 of 2</h2><input required type=email><label>Resume<input type=file id=resume required></label><label>Describe a rollback<textarea required></textarea></label><button>Submit</button>&quot;">Next step</button></form>',
         });
       },
     );
@@ -206,6 +246,31 @@ sys.stdout.buffer.write(buf.getvalue())`,
       .getByText(/2 fields verified/)
       .first()
       .waitFor({ timeout: 15000 });
+    const reply = dashboard.getByRole("textbox", {
+      name: /Required question from the employer/,
+    });
+    await reply.fill("I rolled back the release.");
+    await dashboard
+      .getByRole("button", { name: "Review answer", exact: true })
+      .click();
+    await dashboard
+      .getByRole("button", { name: /I checked the facts/ })
+      .click();
+    await reply.waitFor({ state: "hidden" });
+    panel = await browser.newPage();
+    await panel.goto(new URL("panel.html", sw.url()).href);
+    await panel.waitForSelector("#scan");
+    await tab.bringToFront();
+    await panel.locator("#scan").evaluate((el) => el.click());
+    await panel
+      .locator("#fields")
+      .getByText("I rolled back the release.", { exact: true })
+      .waitFor();
+    assert.equal(await tab.inputValue("textarea"), "");
+    assert.equal(await tab.evaluate(() => !!window.sent), false);
+    console.log(
+      "Required question reached chat, approval returned in preview without a write.",
+    );
     console.log(
       "Direct URL, background two-step preparation, attachment, readback and dashboard status passed without submission",
     );

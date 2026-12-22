@@ -23,6 +23,45 @@ def concepts(text):
     return {canonical(t) for t in TOKEN.findall(text)}
 
 
+def preferences(posting, records):
+    """Return comparison reasons only. Never give the browser raw personal terms."""
+    text = posting.lower().replace("on-site", "onsite")
+    notes, hits, conflicts = [], 0, 0
+
+    def unique(key):
+        values = {r["title"].lower().strip() for r in records if r["kind"] == "Contact"
+                  and r["context"].lower() == key and not r["private"] and r["status"] == "Verified"}
+        return next(iter(values)) if len(values) == 1 else ""
+
+    deadline = re.search(r"(?:join(?:ing)?|notice period|start)(?:\s+within|\s+of|\s*:|\s+up to)?\s*(\d{1,3})\s*days?\b", text)
+    immediate = re.search(r"\bimmediate joiners? only\b", text)
+    if deadline or immediate:
+        notice = unique("notice period")
+        days = re.fullmatch(r"(\d{1,3})\s*days?", notice)
+        duration = int(days[1]) if days else 0 if notice == "immediate" else None
+        if duration is None:
+            notes.append("Confirm availability for the posted joining deadline")
+        elif duration > (0 if immediate else int(deadline[1])):
+            conflicts += 1
+            notes.append("Notice period may exceed the joining deadline")
+        else:
+            hits += 1
+            notes.append("Notice period fits the stated deadline")
+    mode = unique("work mode").replace("on-site", "onsite")
+    if mode in ("remote", "onsite", "hybrid"):
+        modes = set(re.findall(r"\b(?:remote|onsite|hybrid)\b", text))
+        if mode == "remote" and re.search(r"\b(?:no|not) remote\b", text):
+            notes.append("Remote preference conflicts with the posting")
+            conflicts += 1
+        elif modes == {mode}:
+            hits += 1
+            notes.append("Preferred work mode mentioned")
+        elif modes and mode not in modes:
+            conflicts += 1
+            notes.append("Check work mode against your preference")
+    return dict(preferences=notes, preferenceHits=hits, conflicts=conflicts)
+
+
 def preparation_fit(role, requirements, records):
     """Rank evidence gaps, never infer eligibility or years using a specific skill."""
     verified = [r for r in records if r["status"] == "Verified" and not r["private"]]

@@ -1,5 +1,7 @@
 # ApplyPilot AI · Product requirements
 
+**Part E user story** Review unfamiliar fields, answer missing questions from chat and draft from confirmed sources. Keep undisclosed pay eligible, validate mappings before sharing and never submit automatically.
+
 **Part D user story** Start without configuring employer feeds, import a hosted job link and close the panel during approved preparation. Stop at uncertain fields, verification or final review. Never replay an uncertain write or submit. See [browser scope](15-agent.md).
 
 **Part C user story** As an applicant I want to refine a search in chat, approve a shortlist once, and return to individual forms for missing details and final approval. Only approved Greenhouse postings may receive routine details or a selected file. Changed listings and blocked forms must leave later jobs runnable. An interrupted write requires manual inspection. Gemini planning is optional and cannot authorize sharing or submission.

@@ -17,6 +17,22 @@ def job(client, company):
     return f"applications/{ident}/questions"
 
 
+def test_compose_verified_only(tmp_path):
+    c = client_for(tmp_path)
+    path = job(c, "Example") + "/compose"
+    question = {"question": "Describe incident recovery with Docker."}
+    statement = "I used Docker during incident recovery."
+    key = add(c, dict(ENTRY, details=statement))
+    assert c.post(path, json=question).status_code == 422
+    c.post(f"evidence/{key}/confirm", headers={"if-match": "1"}).raise_for_status()
+    draft = c.post(path, json=question).json()
+    assert draft["text"] == statement and draft["sources"] == {key: 2}
+    letter = c.post(path, json={"question": "Cover letter"}).json()
+    assert "Example" in letter["text"] and statement in letter["text"]
+    for prompt in ("Are you authorized to work?", "Describe experience using Java"):
+        assert c.post(path, json={"question": prompt}).status_code == 422
+
+
 def test_answer_lifecycle(tmp_path):
     c = client_for(tmp_path)
     first = job(c, "Northwind")
