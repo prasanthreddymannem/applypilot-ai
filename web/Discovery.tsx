@@ -100,11 +100,17 @@ export function useDiscovery(
   api: Api,
   visible: boolean,
   go: (place: string, id?: string) => void,
+  preview?: (ids: string[]) => Promise<void>,
 ) {
   const [task, setTask] = useState<Search>({ hosted: false });
   const [draft, setDraft] = useState<Goal>();
   const [error, setError] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [saved, setSaved] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setChosen([]);
+  }, [task.revision]);
   useEffect(() => {
     if (!visible) return;
     let current = true;
@@ -185,6 +191,15 @@ export function useDiscovery(
       return true;
     }
     return false;
+  }
+  const selections =
+    task.results?.filter((hit) => chosen.includes(hit.job.url)) || [];
+  async function save(job: Job) {
+    if (saved[job.url]) return saved[job.url];
+    const id = crypto.randomUUID();
+    await api("applications?key=" + id, "POST", job);
+    setSaved((old) => ({ ...old, [job.url]: id }));
+    return id;
   }
   const card = (
     <>
@@ -342,11 +357,53 @@ export function useDiscovery(
               Stop and clear
             </button>
           </div>
+          {!!selections.length && (
+            <div className="quickReplies">
+              <button
+                disabled={busy}
+                onClick={() =>
+                  perform(async () => {
+                    const ids = [];
+                    for (const hit of selections) ids.push(await save(hit.job));
+                    setChosen([]);
+                    if (preview) await preview(ids);
+                    else go("jobs");
+                  })
+                }
+              >
+                {preview
+                  ? "Preview selected jobs in Chrome"
+                  : "Save selected to Jobs"}{" "}
+                ({selections.length})
+              </button>
+            </div>
+          )}
           {task.results?.map(({ job, city, date, fit, pay, preferences }) => (
             <details key={job.url}>
               <summary>
                 {job.role} · {job.company} · {city}
               </summary>
+              {(!preview ||
+                !job.url.startsWith("https://jobs.ashbyhq.com/")) && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(job.url)}
+                    disabled={
+                      busy ||
+                      (selections.length >= 3 && !chosen.includes(job.url))
+                    }
+                    onChange={(e) =>
+                      setChosen(
+                        e.target.checked
+                          ? [...selections.map((s) => s.job.url), job.url]
+                          : chosen.filter((url) => url !== job.url),
+                      )
+                    }
+                  />
+                  Select for batch (up to 3)
+                </label>
+              )}
               <p>
                 {date && new Date(date).toLocaleDateString()} {pay}
               </p>
@@ -364,13 +421,11 @@ export function useDiscovery(
                   disabled={busy}
                   onClick={() =>
                     perform(async () => {
-                      const id = crypto.randomUUID();
-                      await api("applications?key=" + id, "POST", job);
-                      go("jobs", id);
+                      go("jobs", await save(job));
                     })
                   }
                 >
-                  Save and analyze
+                  {saved[job.url] ? "Open saved job" : "Save and analyze"}
                 </button>
                 <a href={job.url} target="_blank" rel="noreferrer">
                   View original

@@ -189,7 +189,6 @@ export function Agent({
   reload,
   sharing,
 }: Props) {
-  const discovery = useDiscovery(api, visible, go);
   const [fact, setFact] = useState<{ field: string; answer: string } | null>(
     null,
   );
@@ -292,9 +291,6 @@ export function Agent({
       clearTimeout(timer);
     };
   }, [visible]);
-  useEffect(() => {
-    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [messages, notice, needs, discovery.draft]);
   const p = state?.panel;
   const jobs = state?.jobs || [];
   const waiting = jobs.filter(
@@ -321,6 +317,15 @@ export function Agent({
   const applied = jobs.filter((j) => j.state === "Applied");
   const countText = state ? String(waiting.length + (blocked ? 1 : 0)) : "—";
   const ready = !!p && !p.busy && !state?.pending && !sending;
+  const discovery = useDiscovery(
+    api,
+    visible,
+    go,
+    ready ? (ids) => act("savedbatch", ids.join(",")) : undefined,
+  );
+  useEffect(() => {
+    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
+  }, [messages, notice, needs, discovery.draft]);
   async function act(action: string, text = "") {
     if (!p) {
       say(
@@ -537,12 +542,16 @@ export function Agent({
       return say(
         "Open the posting and read the current tab from the panel where permitted. For LinkedIn and Naukri paste the alert in the panel and apply manually.",
       );
+    if (/^prepare (?:my )?saved (?:jobs|applications)$/.test(q))
+      return act("savedbatch");
     const prepare = () =>
       p.candidates
         ? act("prepare")
-        : say(
-            "Search for matching Greenhouse or Lever jobs first. Already saved jobs can be prepared in the Chrome queue.",
-          );
+        : saved.length
+          ? act("savedbatch")
+          : say(
+              "Save a Greenhouse or Lever job or search for matching roles first.",
+            );
     const inspect = () => {
       const reviews = waiting.filter((j) => j.review);
       return reviews.length === 1

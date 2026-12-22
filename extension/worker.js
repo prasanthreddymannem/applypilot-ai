@@ -63,14 +63,23 @@ async function inspectPage(href, file, action, reviewId) {
     )
       forms = [form];
   }
+  const accessibleName = (e) =>
+    (e.getAttribute("aria-labelledby") || "")
+      .split(/\s+/)
+      .slice(0, 6)
+      .map((id) => document.getElementById(id)?.textContent?.trim())
+      .filter(Boolean)
+      .join(" ");
   const label = (e) =>
     (
+      accessibleName(e) ||
       e.getAttribute("aria-label") ||
       e.labels?.[0]?.innerText ||
       e.placeholder ||
       e.name ||
       e.id ||
-      e.type
+      e.type ||
+      "Custom control"
     )
       .trim()
       .slice(0, 120);
@@ -138,6 +147,38 @@ async function inspectPage(href, file, action, reviewId) {
   });
   if (uploads.length === 1 && !controls.includes(uploads[0]))
     controls.push(uploads[0]);
+  // Include accessible widgets outside form.elements. Their validation state
+  // must block navigation even when the browser reports a valid native form.
+  const invalid = (e) => {
+    if (
+      e.getAttribute("aria-invalid") === "true" ||
+      e.validity?.valid === false
+    )
+      return true;
+    if (e.getAttribute("aria-required") !== "true") return false;
+    if (e.type === "checkbox") return !e.checked;
+    if (e.type === "radio")
+      return !controls.some(
+        (c) => c.type === "radio" && c.name === e.name && c.checked,
+      );
+    if (e.matches("[role=checkbox],[role=radio]"))
+      return e.getAttribute("aria-checked") !== "true";
+    if (e.matches("[role=radiogroup]"))
+      return !e.querySelector("[aria-checked=true],input:checked");
+    if (e.matches("[role=combobox]") && !e.matches("input,select"))
+      return !e.getAttribute("aria-valuetext");
+    return !(e.value ?? e.textContent ?? "").trim();
+  };
+  const widgets = [
+    ...forms[0].querySelectorAll(
+      "[role=checkbox],[role=radio],[role=radiogroup],[role=combobox],[role=textbox],[aria-invalid=true]",
+    ),
+  ].filter(
+    (el) =>
+      !controls.includes(el) &&
+      visible(el) &&
+      !el.closest("[aria-disabled=true]"),
+  );
   if (action === "nextStep") {
     // Never press a submit control or infer navigation from page text alone.
     const form = forms[0];
@@ -186,9 +227,8 @@ async function inspectPage(href, file, action, reviewId) {
       !step ||
       step >= total ||
       total > 20 ||
-      controls.some(
-        (c) => !c.validity.valid || c.getAttribute("aria-invalid") === "true",
-      ) ||
+      controls.some(invalid) ||
+      widgets.some(invalid) ||
       form.querySelector('[aria-busy="true"]')
     )
       return { advanced: false };
@@ -212,7 +252,10 @@ async function inspectPage(href, file, action, reviewId) {
   if (action === "reviewPage") {
     const snapshot = () =>
       JSON.stringify(
-        controls.map((e) => [
+        [...controls, ...widgets].map((e) => [
+          e.getAttribute("aria-checked"),
+          e.getAttribute("aria-valuetext"),
+          e.getAttribute("aria-invalid"),
           label(e),
           e.name,
           e.type,
@@ -292,14 +335,9 @@ async function inspectPage(href, file, action, reviewId) {
           "Attachment could not be verified. Check the page before retrying.",
       };
   }
-  const missing = controls
-    .filter(
-      (e) =>
-        !e.validity.valid ||
-        e.getAttribute("aria-invalid") === "true" ||
-        (e.getAttribute("aria-required") === "true" && !e.value),
-    )
-    .map(label);
+  const missing = [...controls, ...widgets]
+    .filter(invalid)
+    .map((e) => label(e) || "Custom control");
   return {
     missing: [...new Set(missing)],
     receipt: false,

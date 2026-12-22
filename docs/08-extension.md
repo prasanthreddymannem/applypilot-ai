@@ -70,3 +70,7 @@ node tests/extension.mjs
 ~~~
 
 The separate public dry scan in tests/portal-scan.mjs is manual only. Review URLs and access permissions before any future run. Keep all writes confined to controlled forms.
+
+### Saved job batches in the source checkout
+
+With the application queue paired, choose up to three public search results and preview them in Chrome, or ask to prepare saved jobs. Only untouched Saved entries with unique Greenhouse or Lever posting URLs and matching live titles qualify. The panel rechecks up to six listings. Check the employer URLs, remove any jobs you want to skip, select a resume if needed and approve preparation. Sites may save fields immediately. Review and submit each application personally. After an interruption, check existing tabs and receipts before retrying. An unresolved or changed form needs manual review.

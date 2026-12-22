@@ -209,3 +209,38 @@ const rankedPay = await shortlist({ ...goal, minimum: 6 }, sources, {
 assert.equal(rankedPay.ranked[0].url, jobs[5].url);
 assert.equal(rankedPay.ranked.length, 3);
 console.log("Unknown pay retained and confirmed pay ranked first");
+
+const { savedBatch } = await import("../extension/agent.js");
+const queue = jobs.map((j, i) => ({
+  ...j,
+  id: String(i),
+  label: "Example · " + j.role,
+  revision: 1,
+  state: "Saved",
+}));
+queue[0].state = "Applied";
+queue[1].reviewed = true;
+queue[2].revision = 2;
+queue.push({ ...queue[3], id: "another" });
+const preview = await savedBatch(
+  async (action) => {
+    if (action === "list") return { jobs: queue };
+    assert.equal(action, "assess");
+    return { matched: 1, missing: 0 };
+  },
+  async (url) =>
+    jobs
+      .filter((j) => j.url === url)
+      .map((j) => ({
+        ...j,
+        posting: "Example public requirements",
+        company: "Example",
+      })),
+);
+assert.deepEqual(
+  preview.batch.map((item) => item.saved),
+  ["4", "5"],
+);
+console.log(
+  "Saved batch skips submissions, earlier reviews, updates and duplicate URLs",
+);

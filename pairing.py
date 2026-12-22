@@ -280,11 +280,16 @@ class PanelReport(BaseModel):
 class AgentCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: UUID
-    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue","inspect","prepare","posting"]
+    action: Literal["search","board","pause","resume","stop","next","save","open","retry","continue","inspect","prepare","posting","savedbatch"]
     text: str = Field(default="",max_length=180)
 
     @model_validator(mode="after")
     def arguments(self):
+        if self.action == "savedbatch" and self.text:
+            ids=self.text.split(",")
+            if len(ids)>3 or len(set(ids))!=len(ids) or any(str(UUID(i))!=i for i in ids):
+                raise ValueError("Choose at most three distinct saved applications.")
+            return self
         if self.action == "inspect":
             UUID(self.text)
             return self
@@ -617,8 +622,9 @@ def install_pairing(app, engine, api, save_profile):
     def queue(request: Request):
         with lock, engine.connect() as db:
             grant = queue_owner(db, request)
+            reviewed={r[0] for r in db.exec_driver_sql("SELECT job FROM agent_reviews")}
             return {"active": grant["application"], "planner":endpoint(),
-                    "jobs": [summary(k, v) for k, v in applications(db).items()]}
+                    "jobs": [dict(summary(k,v),reviewed=k in reviewed) for k,v in applications(db).items()]}
 
     def posting_requirements(body):
         clauses = parse(body.posting)["requirements"]

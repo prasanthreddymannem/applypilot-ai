@@ -288,6 +288,76 @@ export async function shortlist(goal, sources, tools) {
   return { ranked: ranked.slice(0, 3), failures, excluded };
 }
 
+export async function fingerprint(job) {
+  const data = new TextEncoder().encode(
+    JSON.stringify([job.url, job.company, job.role, job.location, job.posting]),
+  );
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+  ).join(".");
+}
+
+// A saved URL is only a lookup key. Refresh the public listing before
+// approval and require the same content, queue revision and status at use.
+export async function savedBatch(send, read = postings, ids = []) {
+  const { jobs } = await send("list");
+  const batch = [];
+  const seen = new Set();
+  for (const saved of jobs) {
+    if (ids.length && !ids.includes(saved.id)) continue;
+    const url = canonical(saved.url);
+    if (
+      !url ||
+      saved.reviewed ||
+      saved.state !== "Saved" ||
+      saved.revision !== 1 ||
+      seen.has(url)
+    )
+      continue;
+    if (jobs.some((j) => j.id !== saved.id && canonical(j.url) === url))
+      continue;
+    if (seen.size >= 6 || batch.length >= 3) break;
+    seen.add(url);
+    try {
+      const [job] = await read(url);
+      if (
+        !job ||
+        job.url !== url ||
+        !saved.label.toLowerCase().endsWith(" · " + job.role.toLowerCase())
+      )
+        continue;
+      const fit = await send("assess", { body: job });
+      if (fit.gaps?.length) continue;
+      batch.push({
+        url,
+        label: [job.company, job.role, job.location]
+          .filter(Boolean)
+          .join(" / ")
+          .slice(0, 200),
+        fit: [
+          fit.matched + " matched",
+          fit.missing + " missing",
+          ...rationale({}, job, fit),
+        ].join(", "),
+        digest: await fingerprint(job),
+        saved: saved.id,
+        revision: saved.revision,
+      });
+    } catch {
+      continue;
+    }
+  }
+  return {
+    role: "Saved applications",
+    fromQueue: true,
+    phase: "queue",
+    index: 0,
+    urls: batch.map((b) => b.url),
+    events: [],
+    batch,
+  };
+}
+
 export function taskReport(task, running) {
   const remaining = () => task?.batch?.filter((x) => !x.state) || [];
   const target = () => task?.urls?.[task.index];
@@ -398,6 +468,17 @@ export function mountAgent({
     for (const item of list) {
       const row = document.createElement("p");
       row.textContent = item.label + " · " + item.url + " · " + item.fit;
+      const skip = document.createElement("button");
+      skip.type = "button";
+      skip.className = "link";
+      skip.textContent = "Skip this job";
+      skip.onclick = async () => {
+        if (running) return;
+        task.batch = task.batch.filter((b) => b.url !== item.url);
+        stopped = false;
+        await record("Removed one job from this batch. Nothing was submitted.");
+      };
+      row.append(skip);
       $("batchJobs").append(row);
     }
   }
@@ -439,6 +520,45 @@ export function mountAgent({
       render();
     }
   }
+  async function stageSaved(ids = []) {
+    if (!enabled || running) return;
+    if (
+      task &&
+      !["done", "idle"].includes(task.phase) &&
+      !confirm(
+        "Replace the current search with a preview of your saved applications?",
+      )
+    )
+      return;
+    running = true;
+    stopped = false;
+    $("reply").textContent = "Rechecking up to six saved postings…";
+    try {
+      const proposed = await savedBatch(send, postings, ids);
+      if (!enabled || stopped) return;
+      if (!proposed.batch.length) {
+        $("reply").textContent =
+          "No new matching saved jobs. Check the queue for changed, blocked or previously prepared forms.";
+        return $("reply").textContent;
+      }
+      task = proposed;
+      $("batchFile").value = "";
+      $("candidate").hidden = true;
+      running = false;
+      await record(
+        "Review these saved jobs and approve preparation once. You submit each form.",
+      );
+      $("batch").scrollIntoView();
+      return task.message;
+    } finally {
+      running = false;
+      renderBatch();
+    }
+  }
+  $("savedBatch").onclick = () =>
+    stageSaved().catch(() => {
+      $("reply").textContent = "Reconnect the queue and try again.";
+    });
   $("batchStart").onclick = runBatch;
   function render() {
     renderBatch();
@@ -446,7 +566,8 @@ export function mountAgent({
       running || !task?.location || !!task?.direct;
     $("agent").hidden = !enabled || !$("editor").hidden;
     $("hold").hidden = !task || task.paused;
-    $("advance").hidden = !task || task.phase === "location";
+    $("advance").hidden =
+      !task || task.phase === "location" || !!task.fromQueue;
     $("advance").textContent = task?.paused
       ? "Resume"
       : task?.phase === "done"
@@ -548,6 +669,10 @@ export function mountAgent({
     return background("discover");
   }
   async function proceed(action) {
+    if (task.fromQueue)
+      return record(
+        "Use the saved batch preview or open a saved job in the queue. Review each submission manually.",
+      );
     if (task.phase === "receipt" && action === "next")
       return record(
         "Check the outstanding application receipt before moving on.",
@@ -651,6 +776,8 @@ export function mountAgent({
   }
   async function command(text) {
     if (!enabled || running) return;
+    if (/^prepare (?:my )?saved (?:jobs|applications)$/i.test(text.trim()))
+      return stageSaved();
     const url = canonical(text);
     const cmd = url
       ? { action: "find", role: "Linked job", direct: url }
@@ -871,6 +998,8 @@ export function mountAgent({
         return;
       }
       if (running) throw Error("Wait for the current step.");
+      if (action === "savedbatch")
+        return stageSaved(text ? text.split(",") : []);
       if (action === "posting")
         return canonical(text)
           ? command(text)

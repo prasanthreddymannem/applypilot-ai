@@ -1,5 +1,6 @@
 import {
   canonical,
+  fingerprint,
   constraints,
   relevant,
   shortlist,
@@ -13,15 +14,6 @@ export const defaults = [
   "https://job-boards.greenhouse.io/databricks",
   "https://job-boards.greenhouse.io/grafanalabs",
 ].map((url) => ({ url, filter: "" }));
-
-async function fingerprint(job) {
-  const data = new TextEncoder().encode(
-    JSON.stringify([job.url, job.company, job.role, job.location, job.posting]),
-  );
-  return Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
-  ).join(".");
-}
 
 export async function discover(task, { check, record, send }) {
   const { watch } = await chrome.storage.local.get("watch");
@@ -112,7 +104,7 @@ export async function executeBatch(
         job.url !== url ||
         !["greenhouse", "lever"].includes(boardLink(url)?.portal) ||
         (await fingerprint(job)) !== item.digest ||
-        (!task.direct && !relevant(task, job))
+        (!task.direct && !task.fromQueue && !relevant(task, job))
       ) {
         item.state = "Posting changed or closed. Check the listing manually.";
       } else {
@@ -123,16 +115,34 @@ export async function executeBatch(
         } else {
           const { jobs } = await invoke("track");
           check();
-          if (jobs.some((j) => canonical(j.url) === url)) {
-            item.state = "Already in Jobs. Check the saved application.";
+          const existing = jobs.filter((j) => canonical(j.url) === url);
+          const queued = existing[0];
+          if (
+            task.fromQueue
+              ? existing.length !== 1 ||
+                queued.id !== item.saved ||
+                queued.reviewed ||
+                queued.state !== "Saved" ||
+                queued.revision !== item.revision
+              : existing.length > 0
+          ) {
+            item.state =
+              "Queue changed or duplicate. Check the saved application.";
           } else {
             // Durable barrier before capture or field sharing. Recovery
             // never replays a write whose result was not observed.
             item.state =
               "Interrupted. Check Jobs and the form before continuing manually.";
-            await record("Saving this job before opening the form.", "queue");
+            await record(
+              task.fromQueue
+                ? "Checking saved application."
+                : "Saving this job before opening the form.",
+              "queue",
+            );
             check();
-            const saved = await send("capture", { body: job });
+            const saved = task.fromQueue
+              ? queued
+              : await send("capture", { body: job });
             item.id = saved.id;
             check();
             await record("Saved. Checking the selected job.", "queue");
@@ -142,6 +152,7 @@ export async function executeBatch(
             if (
               canonical(currentJob.url) !== url ||
               currentJob.id !== saved.id ||
+              (task.fromQueue && currentJob.revision !== item.revision) ||
               !["Saved", "Preparing"].includes(currentJob.state)
             )
               throw Error("Job changed");
