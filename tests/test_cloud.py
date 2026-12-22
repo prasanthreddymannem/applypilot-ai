@@ -3,7 +3,26 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from bank import API, create_app
-from cloud import Gmail
+from cloud import Gmail, create_cloud_app
+
+
+def test_cloud_env_file(tmp_path, monkeypatch):
+    import cloud
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/index.html").touch()
+    monkeypatch.setattr(cloud, "__file__", str(tmp_path / "cloud.py"))
+    for name in ("APPLYPILOT_OWNER_EMAIL", "APPLYPILOT_GMAIL_APP_PASSWORD",
+                 "APPLYPILOT_GMAIL_USER", "APPLYPILOT_DATA_DIR"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("APPLYPILOT_PUBLIC_URL", "https://host.example.org")
+    (tmp_path / ".env").write_text(
+        "APPLYPILOT_PUBLIC_URL=https://file.example.org\n"
+        "APPLYPILOT_GMAIL_USER=sender@example.org\n"
+        "APPLYPILOT_GMAIL_APP_PASSWORD=test-only\n", encoding="utf8")
+    app = cloud.create_cloud_app()
+    with TestClient(app, base_url="https://host.example.org") as client:
+        assert client.get(API + "/state").json()["emailLogin"]
 
 
 def test_required_configuration(monkeypatch):
@@ -12,60 +31,118 @@ def test_required_configuration(monkeypatch):
         Gmail()
 
 
-def test_owner_login(monkeypatch, tmp_path):
-    origin = "https://example.test"
-    email = "owner@example.test"
-    monkeypatch.setenv("APPLYPILOT_PUBLIC_URL", origin)
-    monkeypatch.setenv("APPLYPILOT_OWNER_EMAIL", email)
-    monkeypatch.setenv("APPLYPILOT_GMAIL_USER", email)
-    monkeypatch.setenv("APPLYPILOT_GMAIL_APP_PASSWORD", "test-only")
-    gmail = Gmail()
-    received = []
-    monkeypatch.setattr(gmail, "deliver", received.append)
-    app = create_app(tmp_path, cloud=gmail)
-    def browser():
-        return TestClient(app, base_url=origin+API+"/", headers={"Origin":origin})
-    c = browser()
-    other = browser()
-    assert not app.state.setup
-    assert c.get("state").json()["emailLogin"]
-    assert c.get("evidence").status_code == 401
-    assert c.post("setup", json={"password":"synthetic test only"}).status_code == 401
-    assert c.post("otp/request", json={"email":email}, headers={"Origin":"https://other.test"}).status_code == 403
-    assert c.post("otp/request", json={"email":"other@example.test"}).is_success
-    assert not received
-    sent = c.post("otp/request", json={"email":email})
-    assert sent.is_success and received[0] not in sent.text
-    assert c.post("otp/request", json={"email":email}).status_code == 429
-    payload = {"code":received[0]}
-    assert other.post("otp/verify", json=payload).status_code == 401
-    challenge = c.cookies.get(gmail.cookie)
-    result = c.post("otp/verify", json=payload)
-    assert result.is_success
-    assert "Secure" in result.headers["set-cookie"] and "HttpOnly" in result.headers["set-cookie"]
-    with pytest.raises(HTTPException) as expired:
-        gmail.consume(challenge, received[0])
-    assert expired.value.status_code == 401
-    assert c.get("evidence").is_success
-    assert c.post("exports", json={}).status_code == 403
-    c.headers["X-Pilot"] = result.json()["csrf"]
-    assert c.post("exports", json={}).is_success
-    assert c.post("sessions", json={"password":"synthetic test only"}).status_code == 403
-    with app.state.engine.begin() as db:
-        db.exec_driver_sql("UPDATE sessions SET expires=?", (time.time()+1000,))
-    assert c.post("exports", json={}).status_code == 403
-    assert c.delete("sessions/current").is_success
-    assert c.get("evidence").status_code == 401
-    gmail.sent.clear()
-    key = gmail.issue(email)
-    wrong = "111111" if received[-1]!="111111" else "222222"
-    for code in [wrong]*5 + [received[-1]]:
+
+ORIGIN = "https://example.test"
+ALICE = "first@example.org"
+BOB = "second@example.org"
+
+
+@pytest.fixture
+def delivery(monkeypatch, tmp_path):
+    for name, value in {
+        "APPLYPILOT_PUBLIC_URL": ORIGIN, "APPLYPILOT_OWNER_EMAIL":"",
+        "APPLYPILOT_GMAIL_USER":"sender@example.org",
+        "APPLYPILOT_GMAIL_APP_PASSWORD":"test-only", "APPLYPILOT_DATA_DIR":str(tmp_path),
+    }.items():
+        monkeypatch.setenv(name, value)
+    # The isolated server only needs the HTML entry point in CI.
+    import cloud
+    site = tmp_path / "site"
+    (site / "dist").mkdir(parents=True)
+    (site / "dist/index.html").write_text("Private dashboard")
+    monkeypatch.setattr(cloud, "__file__", str(site / "cloud.py"))
+    received = {}
+    monkeypatch.setattr(Gmail,"deliver",lambda self,address,code:received.update({address:code}))
+    return received
+
+
+def browser(app):
+    return TestClient(app, base_url=ORIGIN+API+"/", headers={"Origin":ORIGIN})
+
+
+def request_code(client, email):
+    sent = client.post("otp/request", json={"email":email})
+    assert sent.is_success
+    assert "Secure" in sent.headers["set-cookie"] and "HttpOnly" in sent.headers["set-cookie"]
+
+
+def verify(client, code):
+    response = client.post("otp/verify", json={"code":code})
+    assert response.is_success
+    assert "Secure" in response.headers["set-cookie"] and "HttpOnly" in response.headers["set-cookie"]
+    client.headers["X-Pilot"]=response.json()["csrf"]
+
+
+def test_multi_user(delivery, tmp_path):
+    app = create_cloud_app()
+    alice, bob = browser(app), browser(app)
+    assert alice.get("state").json()["emailLogin"]
+    assert alice.get("evidence").status_code==401
+    assert alice.post("setup",json={"password":"synthetic test only"}).status_code==401
+    assert alice.post("otp/request",json={"email":ALICE},headers={"Origin":"https://other.test"}).status_code==403
+    assert alice.post("otp/request",json={"email":"invalid address"}).status_code==422
+    request_code(alice, ALICE.upper())
+    request_code(bob, BOB)
+    assert set(delivery)=={ALICE,BOB}
+    assert not (tmp_path / "users").exists()
+    assert alice.post("otp/request",json={"email":ALICE}).status_code==429
+    assert browser(app).post("otp/verify",json={"code":delivery[ALICE]}).status_code==401
+    verify(alice,delivery[ALICE])
+    verify(bob,delivery[BOB])
+    assert alice.post("otp/verify",json={"code":delivery[ALICE]}).status_code==401
+    assert alice.post("sessions",json={"password":"synthetic test only"}).status_code==403
+    assert alice.post("conversation",json={"mine":True,"text":"Private chat"}).is_success
+    assert alice.post("interview",json={"field":"city","answer":"Bristol","confirmed":True}).is_success
+    assert len(alice.get("evidence").json())==1
+    assert bob.get("evidence").json()=={}
+    assert bob.get("conversation").json()==[]
+    assert bob.post("exports", json={}).json()["records"]=={}
+    assert bob.post("exports",json={},headers={"X-Pilot":alice.headers["X-Pilot"]}).status_code==403
+    assert len(list(tmp_path.glob("users/*/bank.sqlite3")))==2
+    assert not (tmp_path / "bank.sqlite3").exists()
+    assert alice.delete("sessions/current").is_success
+    assert alice.get("evidence").status_code==401
+    assert bob.get("state").json()["logged"]
+    again = create_cloud_app()
+    reopen = browser(again)
+    reopen.cookies.update(bob.cookies)
+    assert reopen.get("state").json()["logged"]
+    assert reopen.get("conversation").json()==[]
+    request_code(alice:=browser(again),ALICE)
+    verify(alice,delivery[ALICE])
+    assert alice.get("conversation").json()[0]["text"]=="Private chat"
+    assert len(alice.get("evidence").json())==1
+
+
+def test_legacy_is_not_first_come_first_served(delivery,tmp_path,monkeypatch):
+    from test_bank import client_for, add
+    old = client_for(tmp_path)
+    add(old)
+    old.app.state.engine.dispose()
+    with pytest.raises(RuntimeError,match="Existing bank"):
+        create_cloud_app()
+    monkeypatch.setenv("APPLYPILOT_OWNER_EMAIL",ALICE)
+    app = create_cloud_app()
+    for email,count in ((BOB,0),(ALICE,1)):
+        client=browser(app)
+        request_code(client,email)
+        verify(client,delivery[email])
+        assert len(client.get("evidence").json())==count
+    monkeypatch.setenv("APPLYPILOT_OWNER_EMAIL",BOB)
+    with pytest.raises(RuntimeError,match="legacy owner mismatch"):
+        create_cloud_app()
+
+
+def test_limits_and_expiry(delivery):
+    gmail=Gmail()
+    key=gmail.issue(ALICE,"browser")
+    wrong="111111" if delivery[ALICE]!="111111" else "222222"
+    for code in [wrong]*5+[delivery[ALICE]]:
         with pytest.raises(HTTPException) as denied:
-            gmail.consume(key, code)
-        assert denied.value.status_code == 401
-    gmail.sent.clear()
-    key = gmail.issue(email)
-    gmail.pending[key] = (time.monotonic()-1, *gmail.pending[key][1:])
+            gmail.consume(key,code)
+        assert denied.value.status_code==401
+    key=gmail.issue(BOB,"browser")
+    gmail.pending[key]=(time.monotonic()-1,*gmail.pending[key][1:])
     with pytest.raises(HTTPException) as expired:
-        gmail.consume(key, received[-1])
-    assert expired.value.status_code == 401
+        gmail.consume(key,delivery[BOB])
+    assert expired.value.status_code==401

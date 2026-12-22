@@ -232,7 +232,7 @@ def create_app(folder: Path, *, cloud=None):
                 request.state.logged = bool(db.exec_driver_sql(
                     "SELECT 1 FROM sessions WHERE token=? AND expires>?",
                     (request.state.token, time.time())).first())
-            public = ("/otp/request", "/otp/verify") if cloud else ("/sessions", "/setup")
+            public = () if cloud else ("/sessions", "/setup")
             if path != API+"/state" and path not in (API+suffix for suffix in public):
                 if not request.state.logged:
                     return JSONResponse({"detail": "Session expired. Sign in again."}, 401)
@@ -261,14 +261,13 @@ def create_app(folder: Path, *, cloud=None):
             raise HTTPException(401, "Incorrect password.")
 
     if cloud:
-        def sign_in(response):
-            token = secrets.token_urlsafe(32)
+        def sign_in(response, token):
             with engine.begin() as db:
                 db.exec_driver_sql("DELETE FROM sessions WHERE expires<=?", (time.time(),))
                 db.exec_driver_sql("INSERT INTO sessions VALUES(?,?)", (session_key(token), time.time()+28800))
             response.set_cookie(cookie, token, httponly=True, secure=True, samesite="strict", max_age=28800)
             return {"csrf": digest("csrf"+token)}
-        cloud.install(app, sign_in)
+        app.state.sign_in = sign_in
 
     @app.post(API+"/setup")
     @app.post(API+"/sessions")

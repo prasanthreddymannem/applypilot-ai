@@ -298,8 +298,8 @@ function App() {
           {mailSent ? (
             <>
               <p>
-                If this address belongs to the owner, a six-digit code is on its
-                way. Use it in this browser within five minutes.
+                We sent a six-digit code to {address}. Use it in this browser
+                within five minutes.
               </p>
               <label>
                 Email code
@@ -317,7 +317,7 @@ function App() {
             </>
           ) : (
             <>
-              <p>Enter the owner email for this private installation.</p>
+              <p>Enter your email to sign in or create your own profile.</p>
               <label>
                 Email
                 <input

@@ -1,4 +1,8 @@
-"""Single-owner HTTPS deployment. Run one Python process against a persistent volume."""
+"""Multi-user HTTPS deployment. Run one Python process against a persistent volume."""
+from collections import OrderedDict
+from contextlib import closing
+import sqlite3
+from types import SimpleNamespace
 import hashlib
 import hmac
 import os
@@ -12,10 +16,14 @@ from pathlib import Path
 from threading import Lock
 
 import uvicorn
-from fastapi import HTTPException, Request, Response
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from bank import API, create_app
+from bank import API, create_app, digest
 
 
 class Address(BaseModel):
@@ -26,29 +34,37 @@ class Verification(BaseModel):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
+def mailbox(value):
+    address = value.strip().lower()
+    if (len(address) > 254 or ".." in address or not re.fullmatch(
+            r"[a-z0-9][a-z0-9._+%-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+            address) or ".@" in address):
+        raise HTTPException(422, "Enter a valid email address.")
+    return address
+
+
 class Gmail:
     cookie = "__Host-applypilot-challenge"
 
     def __init__(self):
         self.origin = os.getenv("APPLYPILOT_PUBLIC_URL", "").strip().rstrip("/").lower()
-        self.owner = os.getenv("APPLYPILOT_OWNER_EMAIL", "").strip().lower()
-        self.sender = os.getenv("APPLYPILOT_GMAIL_USER", self.owner).strip().lower()
+        self.sender = os.getenv("APPLYPILOT_GMAIL_USER", "").strip().lower()
         self.password = os.getenv("APPLYPILOT_GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
         if not re.fullmatch(r"https://[a-z0-9][a-z0-9.-]+[a-z0-9](?::[0-9]{1,5})?", self.origin):
             raise RuntimeError("Set APPLYPILOT_PUBLIC_URL to your exact HTTPS origin without a path.")
-        if not all(re.fullmatch(r"[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}", v)
-                   for v in (self.owner, self.sender)) or not self.password:
-            raise RuntimeError("Configure the owner email and Gmail app password in the server environment.")
+        if not self.sender or not self.password:
+            raise RuntimeError("Set APPLYPILOT_GMAIL_USER and APPLYPILOT_GMAIL_APP_PASSWORD.")
+        self.sender = mailbox(self.sender)
         self.secret = secrets.token_bytes(32)
         self.lock = Lock()
         self.sent = []
         self.pending = {}
 
-    def deliver(self, code):
+    def deliver(self, recipient, code):
         mail = EmailMessage()
         mail["Subject"] = "Your ApplyPilot sign-in code"
         mail["From"] = self.sender
-        mail["To"] = self.owner
+        mail["To"] = recipient
         mail.set_content(f"Use {code} to sign in to {self.origin} within five minutes. "
                          "Do not share this code. Ignore this email if you did not request it.")
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12,
@@ -59,59 +75,167 @@ class Gmail:
     def signature(self, challenge, code):
         return hmac.digest(self.secret, (challenge + ":" + code).encode(), hashlib.sha256)
 
-    def issue(self, email):
+    def issue(self, email, client):
+        recipient = mailbox(email)
+        account = digest(recipient)
         challenge = secrets.token_urlsafe(32)
-        if not hmac.compare_digest(email.strip().lower().encode(), self.owner.encode()):
-            return challenge
         with self.lock:
             now = time.monotonic()
-            self.sent = [t for t in self.sent if now-t < 3600]
-            if len(self.sent) >= 6 or (self.sent and now-self.sent[-1] < 60):
-                raise HTTPException(429, "Wait one minute between requests. Up to six emails per hour.")
-            self.sent.append(now)
+            self.sent = [entry for entry in self.sent if now-entry[0] < 3600]
+            recent = [t for t, user, _ in self.sent if user == account]
+            if (len(recent) >= 6 or (recent and now-recent[-1] < 60)
+                    or sum(source == client for _, _, source in self.sent) >= 20
+                    or len(self.sent) >= 60):
+                raise HTTPException(429, "Email request limit reached. Wait before trying again.")
+            self.sent.append((now, account, client))
             self.pending = {k:v for k,v in self.pending.items() if v[0] > now}
         code = f"{secrets.randbelow(1000000):06d}"
         try:
-            self.deliver(code)
+            self.deliver(recipient, code)
         except (OSError, smtplib.SMTPException, ValueError):
             raise HTTPException(503, "Email unavailable. Check Gmail settings and outbound SMTP access.") from None
         with self.lock:
-            self.pending[challenge] = (now+300, self.signature(challenge, code), 5)
+            self.pending[challenge] = (now+300, self.signature(challenge, code), 5, account)
         return challenge
 
     def consume(self, challenge, code):
         with self.lock:
             entry = self.pending.pop(challenge, None)
             if entry and entry[0] > time.monotonic():
-                expires, expected, attempts = entry
+                expires, expected, attempts, account = entry
                 if hmac.compare_digest(self.signature(challenge, code), expected):
-                    self.pending.clear()
-                    return
+                    self.pending = {k:v for k,v in self.pending.items() if v[3] != account}
+                    return account
                 if attempts > 1:
-                    self.pending[challenge] = (expires, expected, attempts-1)
+                    self.pending[challenge] = (expires, expected, attempts-1, account)
         raise HTTPException(401, "Invalid or expired code. Use the requesting browser or request a new code.")
 
-    def install(self, app, sign_in):
-        @app.post(API+"/otp/request")
-        def request_code(body: Address, response: Response):
-            challenge = self.issue(body.email)
-            response.set_cookie(self.cookie, challenge, max_age=300, secure=True,
-                                httponly=True, samesite="strict")
-            return {"requested": True}
 
-        @app.post(API+"/otp/verify")
-        def verify(request: Request, body: Verification, response: Response):
-            self.consume(request.cookies.get(self.cookie, ""), body.code)
-            response.delete_cookie(self.cookie, secure=True, httponly=True, samesite="strict")
-            return sign_in(response)
+class Accounts:
+    """Only server-issued sessions can select a database. Never route by client-supplied email."""
+    def __init__(self, folder, origin):
+        self.root = folder.resolve()
+        self.origin = origin
+        self.lock = Lock()
+        self.apps = OrderedDict()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.registry = self.root / "accounts.sqlite3"
+        legacy = os.getenv("APPLYPILOT_OWNER_EMAIL", "").strip()
+        self.legacy = None
+        with closing(sqlite3.connect(self.registry)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS routes (token TEXT PRIMARY KEY, account TEXT NOT NULL, expires INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS legacy (id INTEGER PRIMARY KEY CHECK(id=1), account TEXT NOT NULL)")
+            binding = db.execute("SELECT account FROM legacy").fetchone()
+            old = (self.root / "bank.sqlite3").is_file()
+            if binding:
+                self.legacy = binding[0]
+                if not old or (legacy and digest(mailbox(legacy)) != self.legacy):
+                    raise RuntimeError("Existing database or legacy owner mismatch. Check the mounted volume.")
+            elif old:
+                if not legacy:
+                    raise RuntimeError("Existing bank.sqlite3 detected. Back up the volume and set APPLYPILOT_OWNER_EMAIL to its original owner.")
+                self.legacy = digest(mailbox(legacy))
+                if (self.root / "users" / self.legacy).exists():
+                    raise RuntimeError("Legacy owner already has a separate profile. Keep both databases and reconcile manually.")
+                db.execute("INSERT INTO legacy VALUES(1,?)", (self.legacy,))
+
+    def application(self, account):
+        with self.lock:
+            if account in self.apps:
+                self.apps.move_to_end(account)
+                return self.apps[account]
+            if not re.fullmatch("[0-9a-f]{64}", account):
+                raise RuntimeError("Invalid account identifier")
+            path = self.root if account == self.legacy else self.root / "users" / account
+            app = create_app(path, cloud=SimpleNamespace(origin=self.origin, owner=account))
+            self.apps[account] = app
+            if len(self.apps) > 8:
+                _, old = self.apps.popitem(last=False)
+                old.state.engine.dispose()
+            return app
+
+    def login(self, account, response):
+        app = self.application(account)
+        token = secrets.token_urlsafe(32)
+        result = app.state.sign_in(response, token)
+        with closing(sqlite3.connect(self.registry)) as db, db:
+            db.execute("DELETE FROM routes WHERE expires<=?", (time.time(),))
+            db.execute("INSERT INTO routes VALUES(?,?,?)", (digest(token), account, time.time()+28800))
+        return result
+
+    def lookup(self, token):
+        if not token:
+            return None
+        with closing(sqlite3.connect(self.registry)) as db:
+            row = db.execute("SELECT account FROM routes WHERE token=? AND expires>?",
+                             (digest(token), time.time())).fetchone()
+        return self.application(row[0]) if row else None
+
+    def remove(self, token):
+        with closing(sqlite3.connect(self.registry)) as db, db:
+            db.execute("DELETE FROM routes WHERE token=?", (digest(token),))
 
 
 def create_cloud_app():
     root = Path(__file__).resolve().parent
+    load_dotenv(root / ".env", override=False, interpolate=False, encoding="utf-8-sig")
     if not (root / "dist/index.html").is_file():
         raise RuntimeError("Build the web interface first with npm run build.")
-    folder = Path(os.getenv("APPLYPILOT_DATA_DIR") or root / "data")
-    return create_app(folder, cloud=Gmail())
+    folder = Path(os.getenv("APPLYPILOT_DATA_DIR") or root / "data").resolve()
+    if folder.is_relative_to((root / "dist").resolve()):
+        raise RuntimeError("Data must be outside the public web directory.")
+    gmail = Gmail()
+    accounts = Accounts(folder, gmail.origin)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    assets = StaticFiles(directory=root / "dist")
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        if (request.headers.get("host") != gmail.origin[8:] or
+                (request.method not in ("GET","HEAD") and request.headers.get("origin") != gmail.origin)):
+            return JSONResponse({"detail":"Invalid origin"}, 403)
+        result = await call_next(request)
+        result.headers["Cache-Control"] = "no-store"
+        result.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        result.headers["X-Content-Type-Options"] = "nosniff"
+        return result
+
+    @app.post(API+"/otp/request")
+    def request_code(request: Request, body: Address, response: Response):
+        challenge = gmail.issue(body.email, request.client.host if request.client else "")
+        response.set_cookie(gmail.cookie, challenge, max_age=300, secure=True,
+                            httponly=True, samesite="strict")
+        return {"requested": True}
+
+    @app.post(API+"/otp/verify")
+    def verify(request: Request, body: Verification, response: Response):
+        account = gmail.consume(request.cookies.get(gmail.cookie, ""), body.code)
+        response.delete_cookie(gmail.cookie, secure=True, httponly=True, samesite="strict")
+        return accounts.login(account, response)
+
+    async def dispatch(scope, receive, send):
+        request = Request(scope)
+        path = scope["path"]
+        if not path.startswith(API):
+            return await assets(scope, receive, send)
+        token = request.cookies.get("__Host-applypilot", "")
+        tenant = await run_in_threadpool(accounts.lookup, token)
+        if tenant is None:
+            if path == API+"/state" and request.method=="GET":
+                result = JSONResponse({"setup":False, "emailLogin":True, "logged":False, "csrf":""})
+            else:
+                result = JSONResponse({"detail":"Session expired. Sign in again."}, 401)
+            return await result(scope, receive, send)
+        if request.method=="DELETE" and path==API+"/sessions/current":
+            async def logout_send(event):
+                if event["type"]=="http.response.start" and event["status"]==200:
+                    await run_in_threadpool(accounts.remove, token)
+                await send(event)
+            return await tenant(scope, receive, logout_send)
+        return await tenant(scope, receive, send)
+
+    app.mount("/", dispatch)
+    return app
 
 
 if __name__ == "__main__":

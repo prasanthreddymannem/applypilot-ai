@@ -1,19 +1,10 @@
 # ApplyPilot AI
 
-### Private cloud deployment with Gmail codes
+### Cloud sign-in by email
 
-For one owner per database. Build from source with Python 3.12 and Node 22 using `python -m pip install -r requirements.txt && npm ci --include=dev && npm run build`. Start with **`python cloud.py`**. Use a single instance and worker behind HTTPS, preserve the external Host header and mount persistent storage. Back up the existing data folder before changing the deployment. No database migration is needed for login.
+Deploy with **`python cloud.py`** for individual accounts. Enter your email and use the six-digit code sent to your inbox. No launcher code is needed in cloud mode. Anyone who can verify an email can create a separate profile. The local launcher keeps its existing setup.
 
-| Server setting | Value |
-| --- | --- |
-| `APPLYPILOT_PUBLIC_URL` | Public HTTPS origin, e.g. `https://jobs.example.org`, without a path |
-| `APPLYPILOT_OWNER_EMAIL` | The only mailbox allowed to sign in |
-| `APPLYPILOT_GMAIL_APP_PASSWORD` | Sender's [Google app password](https://myaccount.google.com/apppasswords), stored as a secret. Requires 2-Step Verification |
-| `APPLYPILOT_GMAIL_USER` | Optional distinct Gmail sender. Defaults to the owner |
-| `APPLYPILOT_DATA_DIR` | Absolute persistent folder containing bank.sqlite3. Defaults to data under the project |
-| `PORT` | Normally set by the host. Defaults to 8000 |
-
-The host must allow Gmail SMTP over TLS on port 465. Keep the Gmail secret and data folder out of Git. The configured owner controls **all** information in this database. Changing that setting transfers access. Email codes last five minutes, work only in the requesting browser and expire after five wrong attempts. A restart clears pending codes. The cloud server holds private data in unencrypted SQLite. Protect the volume and backups. The Chrome extension still connects to the local backend. The local launcher keeps password login.
+[Cloud deployment, Gmail setup, upgrades and troubleshooting](docs/16-cloud.md) · [Environment template](.env.example)
 
 **Source checkout** · Unlock ApplyPilot and start in **My Agent**. Import your resume, review the results and choose **Complete profile** to answer common questions together. Contact sharing is opt-in. You can keep or remove original files under **Resumes**. For browser search, [connect the Chrome panel and watch a public employer board](docs/15-agent.md#my-agent). You still choose the attachment and submit yourself. The published preview predates this workflow.
 
