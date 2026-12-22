@@ -38,8 +38,14 @@ class Job(Posting):
     requirements: list[Requirement] = Field(max_length=150)
 
 
+class Material(Form):
+    kind: Literal["Professional summary","Cover letter","Resume","Referral request","Recruiter message","Follow-up","Reply"]
+    text: str = Field(min_length=1,max_length=30000)
+
+
 class Update(Form):
-    stage: Literal["Saved","Preparing","Applied","Interviewing","Offer","Rejected","Withdrawn","Archived"]
+    document: Material | None = None
+    stage: Literal["Discovered","Shortlisted","Saved","Preparing","Needs assistance","Ready for approval","Submission failed","Submission outcome unknown","Assessment received","Applied","Interviewing","Offer","Rejected","Withdrawn","Archived"]
     follow: date | None = None
     note: str = Field(default="",max_length=4000)
     resume: str = Field(default="",max_length=300)

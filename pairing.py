@@ -457,7 +457,12 @@ def install_pairing(app, engine, api, save_profile):
         if any(e["submitted"] or e["stage"] == "Applied" for e in events):
             state = "Applied"
         elif state == "Preparing":
-            state = {"Agent · paused": "Paused", "Agent · awaiting receipt": "Awaiting receipt"}.get(last["note"], state)
+            for event in reversed(events):
+                if event["stage"]!="Preparing":
+                    break
+                if event["note"].startswith("Agent · "):
+                    state = {"Agent · paused": "Paused", "Agent · awaiting receipt": "Awaiting receipt"}.get(event["note"], state)
+                    break
         return dict(id=key, label=job["company"] + " · " + job["role"], url=job["url"],
                     revision=len(events), state=state,
                     activity=[{"at": e["at"], "step": e["note"] if e["note"].startswith("Agent · ") else e["stage"]}
@@ -513,6 +518,11 @@ def install_pairing(app, engine, api, save_profile):
             for key, job in applications(db).items():
                 info = summary(key,job)
                 entry = {k:info[k] for k in ("id","label","state")}
+                latest=job["events"][-1]
+                if latest.get("follow"):
+                    entry["follow"]=latest["follow"]
+                if info["state"]=="Applied" and latest["stage"]!="Applied":
+                    entry["latest"]=latest["stage"]
                 if key in reviews and info["state"] in ("Saved", "Preparing"):
                     entry["review"] = reviews[key]
                     answered = {normalize(h[-1]["question"]) for h in job.get("questions", {}).values() if h}

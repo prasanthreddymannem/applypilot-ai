@@ -12,6 +12,7 @@ import {
   FileText,
 } from "lucide-react";
 import "./jobs.css";
+import { Correspondence, type Fact } from "./Correspondence";
 import { Questions } from "./Questions";
 type Requirement = {
   text: string;
@@ -32,6 +33,7 @@ type Evidence = {
   end: string;
 };
 type Event = {
+  document?: { kind: string; text: string } | null;
   at: string;
   stage: string;
   note: string;
@@ -53,6 +55,13 @@ export type Job = {
 export type Fit = { status: string; why: string; evidence: Evidence[] };
 const stages = [
   "Saved",
+  "Discovered",
+  "Shortlisted",
+  "Needs assistance",
+  "Ready for approval",
+  "Submission failed",
+  "Submission outcome unknown",
+  "Assessment received",
   "Preparing",
   "Applied",
   "Interviewing",
@@ -85,10 +94,7 @@ export function Jobs({
   visible: boolean;
   creating: boolean;
   onPair: (id: string) => void;
-  records: Record<
-    string,
-    { version: number; status: string; private: boolean }
-  >;
+  records: Record<string, Fact>;
   api: (
     path: string,
     method?: string,
@@ -277,6 +283,20 @@ export function Jobs({
         (last(a).follow || "9999").localeCompare(last(b).follow || "9999") ||
         last(b).at.localeCompare(last(a).at),
     );
+  const submittedJobs = Object.values(jobs).filter((j) =>
+    j.events.some((e) => e.submitted),
+  );
+  const responseCount = submittedJobs.filter((j) =>
+    j.events.some(
+      (e) =>
+        ["Interviewing", "Assessment received", "Rejected", "Offer"].includes(
+          e.stage,
+        ) || e.note.startsWith("Message · Recruiter response"),
+    ),
+  ).length;
+  const interviews = submittedJobs.filter((j) =>
+    j.events.some((e) => e.stage === "Interviewing"),
+  ).length;
   return (
     <main className="jobs" hidden={!visible}>
       <header>
@@ -312,6 +332,15 @@ export function Jobs({
                 Add job
               </button>
             </div>
+            {!!submittedJobs.length && (
+              <p>
+                {submittedJobs.length} confirmed applications · {responseCount}{" "}
+                recorded responses (
+                {Math.round((100 * responseCount) / submittedJobs.length)}%) ·{" "}
+                {interviews} reached interview (
+                {Math.round((100 * interviews) / submittedJobs.length)}%)
+              </p>
+            )}
             <div className="library">
               <div className="tools">
                 <input
@@ -531,29 +560,35 @@ export function Jobs({
                 </button>
               </div>
               <div className="actions jobTabs">
-                {["Fit", "Questions", "Track", "History", "Posting"].map(
-                  (tab, i) => {
-                    const Icon = [
-                      MapPin,
-                      MessagesSquare,
-                      ClipboardList,
-                      History,
-                      FileText,
-                    ][i];
-                    return (
-                      <button
-                        key={tab}
-                        disabled={busy}
-                        className={page === tab ? "" : "secondary"}
-                        aria-pressed={page === tab}
-                        onClick={() => setPage(tab)}
-                      >
-                        <Icon size={16} />
-                        {tab}
-                      </button>
-                    );
-                  },
-                )}
+                {[
+                  "Fit",
+                  "Questions",
+                  "Track",
+                  "History",
+                  "Posting",
+                  "Materials & email",
+                ].map((tab, i) => {
+                  const Icon = [
+                    MapPin,
+                    MessagesSquare,
+                    ClipboardList,
+                    History,
+                    FileText,
+                    MessagesSquare,
+                  ][i];
+                  return (
+                    <button
+                      key={tab}
+                      disabled={busy}
+                      className={page === tab ? "" : "secondary"}
+                      aria-pressed={page === tab}
+                      onClick={() => setPage(tab)}
+                    >
+                      <Icon size={16} />
+                      {tab}
+                    </button>
+                  );
+                })}
               </div>
               <div hidden={page !== "Questions"}>
                 <Questions
@@ -658,6 +693,35 @@ export function Jobs({
                   {!fit.length && !busy && <p>No requirements to display.</p>}
                 </>
               )}
+              <div hidden={page !== "Materials & email"}>
+                <Correspondence
+                  key={id + ":" + job.events.length}
+                  id={id}
+                  api={api}
+                  active={visible && page === "Materials & email"}
+                  job={job}
+                  fit={fit}
+                  records={records}
+                  busy={busy}
+                  save={(event) => {
+                    if (trackingDirty) {
+                      setError("Save your pending Track changes first.");
+                      return;
+                    }
+                    void run(async () => {
+                      const result = await api(
+                        "applications/" + id + "/events",
+                        "POST",
+                        event,
+                        { "If-Match": String(job.events.length) },
+                      );
+                      setJobs({ ...jobs, [id]: result });
+                      setStage(last(result).stage);
+                      setPage("History");
+                    });
+                  }}
+                />
+              </div>
               <div hidden={page !== "Track"}>
                 <form
                   key={job.events.length}
@@ -777,6 +841,14 @@ export function Jobs({
                       </strong>
                       {event.follow && <p>Follow up {event.follow}</p>}
                       <p>{event.note}</p>
+                      {event.document && (
+                        <details>
+                          <summary>{event.document.kind} · draft</summary>
+                          <p style={{ whiteSpace: "pre-wrap" }}>
+                            {event.document.text}
+                          </p>
+                        </details>
+                      )}
                       {event.submitted && (
                         <>
                           <h3>Submission record</h3>

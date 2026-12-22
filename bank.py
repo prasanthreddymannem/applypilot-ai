@@ -507,6 +507,13 @@ def create_app(folder: Path, *, cloud=None):
                 db.exec_driver_sql("INSERT INTO applications VALUES(?,?)",(str(key),job.model_dump_json()))
         return {"count": len(archive.records)}
 
+    if not cloud:
+        from inbox import install as install_mail
+        install_mail(app,engine,API)
+    else:
+        @app.get(API+"/mail")
+        def no_inbox():
+            return {"enabled":False}
     install_setup(app, engine, API, folder)
 
     @app.post(API+"/interview")

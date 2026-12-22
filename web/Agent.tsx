@@ -32,6 +32,8 @@ type Job = {
   id: string;
   label: string;
   state: string;
+  latest?: string;
+  follow?: string | null;
   review?: string;
   questions?: PendingQuestion[];
 };
@@ -296,7 +298,17 @@ export function Agent({
   const p = state?.panel;
   const jobs = state?.jobs || [];
   const waiting = jobs.filter(
-    (j) => j.review || ["Paused", "Awaiting receipt"].includes(j.state),
+    (j) =>
+      j.review ||
+      [
+        "Paused",
+        "Awaiting receipt",
+        "Needs assistance",
+        "Ready for approval",
+        "Submission failed",
+        "Submission outcome unknown",
+      ].includes(j.state) ||
+      (!!j.follow && new Date(j.follow + "T00:00:00") <= new Date()),
   );
   const active = jobs.filter((j) => j.state === "Preparing");
   const blocked =
@@ -391,6 +403,38 @@ export function Agent({
         "Opening interview practice with your saved jobs and verified profile.",
       );
       return go("prepare", q);
+    }
+    if (
+      /previous applications|application history|what happened to|follow.up|reminders|assessment|recruiter|referral|cover letter|email response/.test(
+        q,
+      )
+    ) {
+      const due = jobs
+        .filter((j) => j.follow)
+        .sort((a, b) => a.follow!.localeCompare(b.follow!));
+      if (/follow.up|reminders/.test(q))
+        return say(
+          due.length
+            ? due
+                .slice(0, 6)
+                .map((j) => j.label + " · " + j.follow)
+                .join(" / ")
+            : "No follow-ups scheduled. Choose Track on a saved job to add a reminder.",
+        );
+      if (/recruiter|referral|cover letter|email response/.test(q)) {
+        say(
+          "Choose the job, then open Materials & email to review or draft a message.",
+        );
+        return go("jobs");
+      }
+      return say(
+        jobs.length
+          ? jobs
+              .slice(0, 8)
+              .map((j) => j.label + " · " + (j.latest || j.state))
+              .join(" / ")
+          : "I don't see any saved jobs yet.",
+      );
     }
     if (q === "undo" && undo) return confirmFact(true);
     if (/^(?:my )?(?:profile|settings|jobs|needs you)$/.test(q))
@@ -579,7 +623,10 @@ export function Agent({
       >
         <span>
           {job.label}
-          <small>{job.review || job.state}</small>
+          <small>
+            {job.review || job.latest || job.state}
+            {job.follow && " · Follow up " + job.follow}
+          </small>
         </span>
         <ChevronRight size={16} />
       </button>
