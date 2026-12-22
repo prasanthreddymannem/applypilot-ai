@@ -87,7 +87,12 @@ type Row = Entry & {
   changed: string;
   excerpt?: string;
 };
-type Session = { setup: boolean; logged: boolean; csrf: string };
+type Session = {
+  emailLogin?: boolean;
+  setup: boolean;
+  logged: boolean;
+  csrf: string;
+};
 let csrf = "";
 const setupCode = new URLSearchParams(location.hash.slice(1)).get("setup");
 if (setupCode) history.replaceState(null, "", location.pathname);
@@ -194,6 +199,8 @@ function App() {
     setPanel("Browser extension");
   }
   const [session, setSession] = useState<Session>();
+  const [mailSent, setMailSent] = useState(false);
+  const [address, setAddress] = useState("");
   const [rows, setRows] = useState<Record<string, Row>>({});
   const [kind, setKind] = useState("");
   const [query, setQuery] = useState("");
@@ -264,6 +271,91 @@ function App() {
           "Opening ApplyPilot…"
         )}
       </main>
+    );
+  if (!session.logged && session.emailLogin)
+    return (
+      <div className="gate">
+        <form
+          className="card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const code = new FormData(event.currentTarget).get("otp");
+            void run(async () => {
+              if (!mailSent) {
+                await api("otp/request", "POST", { email: address.trim() });
+                setMailSent(true);
+              } else {
+                await api("otp/verify", "POST", { code });
+                await initialize();
+                setMailSent(false);
+                setAddress("");
+              }
+            });
+          }}
+        >
+          <Brand />
+          <h1>{mailSent ? "Check your email" : "Sign in to ApplyPilot"}</h1>
+          {mailSent ? (
+            <>
+              <p>
+                If this address belongs to the owner, a six-digit code is on its
+                way. Use it in this browser within five minutes.
+              </p>
+              <label>
+                Email code
+                <input
+                  key="otp"
+                  name="otp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  autoFocus
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <p>Enter the owner email for this private installation.</p>
+              <label>
+                Email
+                <input
+                  key="email"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  required
+                  maxLength={254}
+                />
+              </label>
+            </>
+          )}
+          {alert}
+          <button disabled={busy}>
+            {busy
+              ? "Please wait…"
+              : mailSent
+                ? "Verify and sign in"
+                : "Email me a code"}
+          </button>
+          {mailSent && (
+            <button
+              className="secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMailSent(false);
+                setError("");
+              }}
+            >
+              Change email or request another code
+            </button>
+          )}
+        </form>
+      </div>
     );
   if (!session.logged)
     return (
@@ -412,7 +504,9 @@ function App() {
   function backup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const credentials = { password: data.get("password") };
+    const credentials = session?.emailLogin
+      ? {}
+      : { password: data.get("password") };
     const file = data.get("file") as File | null;
     void run(async () => {
       if (file?.size) {
@@ -847,10 +941,17 @@ function App() {
               the file securely. Restore only a trusted backup into an empty
               bank.
             </p>
-            <label>
-              Password
-              <input type="password" required name="password" />
-            </label>
+            {session.emailLogin ? (
+              <p>
+                For your privacy, manage backups within five minutes of signing
+                in. Lock and sign in again if needed.
+              </p>
+            ) : (
+              <label>
+                Password
+                <input type="password" required name="password" />
+              </label>
+            )}
             <label>
               Backup to restore (optional)
               <input

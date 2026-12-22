@@ -1,5 +1,20 @@
 # ApplyPilot AI
 
+### Private cloud deployment with Gmail codes
+
+For one owner per database. Build from source with Python 3.12 and Node 22 using `python -m pip install -r requirements.txt && npm ci --include=dev && npm run build`. Start with **`python cloud.py`**. Use a single instance and worker behind HTTPS, preserve the external Host header and mount persistent storage. Back up the existing data folder before changing the deployment. No database migration is needed for login.
+
+| Server setting | Value |
+| --- | --- |
+| `APPLYPILOT_PUBLIC_URL` | Public HTTPS origin, e.g. `https://jobs.example.org`, without a path |
+| `APPLYPILOT_OWNER_EMAIL` | The only mailbox allowed to sign in |
+| `APPLYPILOT_GMAIL_APP_PASSWORD` | Sender's [Google app password](https://myaccount.google.com/apppasswords), stored as a secret. Requires 2-Step Verification |
+| `APPLYPILOT_GMAIL_USER` | Optional distinct Gmail sender. Defaults to the owner |
+| `APPLYPILOT_DATA_DIR` | Absolute persistent folder containing bank.sqlite3. Defaults to data under the project |
+| `PORT` | Normally set by the host. Defaults to 8000 |
+
+The host must allow Gmail SMTP over TLS on port 465. Keep the Gmail secret and data folder out of Git. The configured owner controls **all** information in this database. Changing that setting transfers access. Email codes last five minutes, work only in the requesting browser and expire after five wrong attempts. A restart clears pending codes. The cloud server holds private data in unencrypted SQLite. Protect the volume and backups. The Chrome extension still connects to the local backend. The local launcher keeps password login.
+
 **Source checkout** · Unlock ApplyPilot and start in **My Agent**. Import your resume, review the results and choose **Complete profile** to answer common questions together. Contact sharing is opt-in. You can keep or remove original files under **Resumes**. For browser search, [connect the Chrome panel and watch a public employer board](docs/15-agent.md#my-agent). You still choose the attachment and submit yourself. The published preview predates this workflow.
 
 **Gemini is optional.** The standard launcher attempts to install the [Google Gen AI SDK](https://github.com/googleapis/python-genai) (Apache 2.0) and [keyring](https://github.com/jaraco/keyring) (MIT). Both are installed locally and excluded from starter archives. Under **Profile setup → Gemini**, review the [provider terms](https://ai.google.dev/gemini-api/terms) before testing. A fixed diagnostic goes to [Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). The [Flash setting](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash) selects verified examples for drafts if requested. It receives predefined skill and topic tags. Optional form interpretation sends filtered keywords, control attributes and, if selected, a text-free diagram derived locally from the visible tab. In **My Agent**, separately opt in to Gemini planning for filtered job instructions. The counter includes setup, planning, interpretation and drafting attempts. [Read the Greenhouse batch instructions](docs/15-agent.md#prepare-a-greenhouse-batch) before sharing data. Remove the saved key before moving the workspace. The key is tied to your OS account and workspace path.

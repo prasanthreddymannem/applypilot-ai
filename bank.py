@@ -162,7 +162,19 @@ def reject_duplicate(db, entry, exclude=None):
             raise HTTPException(409, "This record already exists. Edit the existing record or provide distinct details.")
 
 
-def create_app(folder: Path):
+class BackupCredentials(BaseModel):
+    password: str = Field(default="", max_length=256)
+
+
+def create_app(folder: Path, *, cloud=None):
+    expected_origin = cloud.origin if cloud else ORIGIN
+    cookie = "__Host-applypilot" if cloud else "pilot"
+
+    def session_key(token):
+        if cloud:
+            return digest("cloud:" + expected_origin + ":" + cloud.owner + ":" + token)
+        return digest(token)
+
     if (folder.resolve() == (Path(__file__).parent / "data").resolve()
             and ("pytest" in sys.modules or ORIGIN != "http://127.0.0.1:8765")):
         raise RuntimeError("Tests require a separate temporary data directory.")
@@ -190,7 +202,7 @@ def create_app(folder: Path):
                 if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                     raise RuntimeError("Cannot verify pre-migration backup")
         migrate(conn)
-        app.state.setup = None if conn.exec_driver_sql("SELECT hash FROM owner").first() else secrets.token_hex(6)
+        app.state.setup = None if cloud or conn.exec_driver_sql("SELECT hash FROM owner").first() else secrets.token_hex(6)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
@@ -209,18 +221,19 @@ def create_app(folder: Path):
         origin = request.headers.get("origin","")
         if extension and (request.method != "POST" or not re.fullmatch(r"chrome-extension://[a-p]{32}",origin)):
             return JSONResponse({"detail":"Invalid extension origin"},403)
-        if request.headers.get("host") != ORIGIN.split("//")[1] or (
-            write and not extension and origin != ORIGIN
+        if request.headers.get("host") != expected_origin.split("//")[1] or (
+            write and not extension and origin != expected_origin
         ):
             return JSONResponse({"detail": "Invalid origin"}, 403)
         if path.startswith(API) and not extension:
-            token = request.cookies.get("pilot", "")
-            request.state.token = digest(token)
+            token = request.cookies.get(cookie, "")
+            request.state.token = session_key(token)
             with engine.connect() as db:
                 request.state.logged = bool(db.exec_driver_sql(
                     "SELECT 1 FROM sessions WHERE token=? AND expires>?",
                     (request.state.token, time.time())).first())
-            if path not in (API+"/state", API+"/sessions", API+"/setup"):
+            public = ("/otp/request", "/otp/verify") if cloud else ("/sessions", "/setup")
+            if path != API+"/state" and path not in (API+suffix for suffix in public):
                 if not request.state.logged:
                     return JSONResponse({"detail": "Session expired. Sign in again."}, 401)
                 if write and request.headers.get("x-pilot") != digest("csrf"+token):
@@ -232,8 +245,8 @@ def create_app(folder: Path):
 
     @app.get(API+"/state")
     def state(request: Request):
-        return {"setup": bool(app.state.setup), "logged": request.state.logged,
-                "csrf": digest("csrf"+request.cookies["pilot"]) if request.state.logged else ""}
+        return {"setup": bool(app.state.setup), "emailLogin":bool(cloud), "logged": request.state.logged,
+                "csrf": digest("csrf"+request.cookies[cookie]) if request.state.logged else ""}
 
     failures = []
 
@@ -247,9 +260,21 @@ def create_app(folder: Path):
             failures.append(time.monotonic())
             raise HTTPException(401, "Incorrect password.")
 
+    if cloud:
+        def sign_in(response):
+            token = secrets.token_urlsafe(32)
+            with engine.begin() as db:
+                db.exec_driver_sql("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+                db.exec_driver_sql("INSERT INTO sessions VALUES(?,?)", (session_key(token), time.time()+28800))
+            response.set_cookie(cookie, token, httponly=True, secure=True, samesite="strict", max_age=28800)
+            return {"csrf": digest("csrf"+token)}
+        cloud.install(app, sign_in)
+
     @app.post(API+"/setup")
     @app.post(API+"/sessions")
     def login(request: Request, body: Credentials, response: Response):
+        if cloud:
+            raise HTTPException(403, "Use the email code to sign in.")
         setup = request.url.path.endswith("/setup")
         token = secrets.token_urlsafe()
         with engine.begin() as db:
@@ -275,7 +300,7 @@ def create_app(folder: Path):
         end_pairings(request.state.token)
         with engine.begin() as db:
             db.exec_driver_sql("DELETE FROM sessions WHERE token=?", (request.state.token,))
-        response.delete_cookie("pilot")
+        response.delete_cookie(cookie, secure=bool(cloud), httponly=True, samesite="strict")
 
     def save(db, key, row):
         db.exec_driver_sql("INSERT INTO revisions VALUES(?,?,?)",
@@ -444,21 +469,31 @@ def create_app(folder: Path):
             save(db, key, row)
             return row
 
+    def backup_auth(db, request, password):
+        if not cloud:
+            if len(password) < 12:
+                raise HTTPException(422, "Enter your password.")
+            return authenticate(db, password)
+        expires = db.exec_driver_sql("SELECT expires FROM sessions WHERE token=?",
+                                     (request.state.token,)).scalar()
+        if not expires or expires <= time.time()+28800-300:
+            raise HTTPException(403, "Lock ApplyPilot and sign in with a fresh email code before managing backups.")
+
     @app.post(API+"/exports")
-    def export(body: Credentials):
+    def export(body: BackupCredentials, request: Request):
         with engine.connect() as db:
             db.exec_driver_sql("BEGIN")
-            authenticate(db, body.password)
+            backup_auth(db, request, body.password)
             records = {}
             for key, payload in db.exec_driver_sql("SELECT id,payload FROM revisions ORDER BY version"):
                 records.setdefault(key, []).append(json.loads(payload))
             return {"schema_version": 1, "records": records, "jobs": applications(db)}
 
     @app.post(API+"/restores")
-    def restore(credentials: Credentials, archive: Archive):
+    def restore(credentials: BackupCredentials, archive: Archive, request: Request):
         with engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE")
-            authenticate(db, credentials.password)
+            backup_auth(db, request, credentials.password)
             if applications(db) or db.exec_driver_sql("SELECT 1 FROM revisions LIMIT 1").first():
                 raise HTTPException(409, "Restore requires an empty bank.")
             for key, rows in archive.records.items():
