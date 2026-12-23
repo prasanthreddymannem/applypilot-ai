@@ -1,5 +1,6 @@
 """Private workspace setup. Optional consented planning and local conversation history."""
 import hashlib
+import os
 import re
 import json
 from typing import Literal
@@ -100,6 +101,9 @@ previous product progress pune python qa relevant remote resume retry role roles
 same save search senior show site skip software stack start status stop switch
 than that the them these this to try up vacancies want what where with without
 work would you instead also now salary under above lower higher less pay lakhs
+interview practice studying study review questions mock revise coaching learn tomorrow
+messages reminder email follow up reply recruiter referral letter cover history prepare
+rehearse preparation draft write answer resume refresh scheduled morning daily hourly
 hai mein ke liye chahiye dhundo karo se kam nahi mujhe
 """.split())
 
@@ -132,6 +136,10 @@ def propose(key, model, body):
         "inspect": "Return to the prepared form for final human review.",
         "status": "Read current progress and queue counts.",
         "pause": "Pause an active search.",
+        "practice": "Open interview coaching, mock questions or study plan for an existing job.",
+        "materials": "Open the jobs list for drafting outreach, cover letters or replies, never send.",
+        "reminders": "List follow-ups on saved applications.",
+        "history": "Read application outcomes and current stages.",
         "next": "Show the next ranked posting.",
         "clarify": "Ask for a clearer goal or unsupported constraint.",
     }
@@ -205,7 +213,9 @@ def propose(key, model, body):
         goal += " exclude " + avoid
     if pay:
         goal += " minimum " + pay + " LPA"
-    return {"tool": "discover", "goal": goal}
+    return {"tool": "discover", "goal": goal, "filters":dict(
+        role=role,city=city,mode=mode.replace("-",""),skill=skill,minimum=float(pay or 0),
+        junior=avoid=="senior",exclude="" if avoid=="senior" else avoid)}
 
 
 def install_setup(app, engine, api, folder):
@@ -233,6 +243,9 @@ def install_setup(app, engine, api, folder):
             db.exec_driver_sql("DELETE FROM conversation WHERE id NOT IN "
                                "(SELECT id FROM conversation ORDER BY id DESC LIMIT 40)")
 
+    limit=os.getenv("APPLYPILOT_GEMINI_DAILY_LIMIT","50")
+    cap=min(int(limit),1000) if re.fullmatch(r"[0-9]{1,4}",limit) else 50
+
     def with_model(callback, hard=False):
         with lock:
             try:
@@ -243,7 +256,9 @@ def install_setup(app, engine, api, folder):
                     lite, flash, retry = db.exec_driver_sql(
                         "SELECT lite,flash,retry_after FROM assistant_settings").one()
                     model = flash if hard else lite
-                    if retry > time.time():
+                    used=db.exec_driver_sql("SELECT attempts FROM assistant_usage WHERE day=?",
+                                               (date.today().isoformat(),)).scalar() or 0
+                    if used>=cap or retry > time.time():
                         return {"tool": "local"}
                     db.exec_driver_sql("INSERT INTO assistant_usage VALUES(?,1) ON CONFLICT(day) "
                                        "DO UPDATE SET attempts=attempts+1", (date.today().isoformat(),))
@@ -329,7 +344,7 @@ def install_setup(app, engine, api, folder):
             saved = bool(vault().get_password("ApplyPilot", account))
         except Exception:
             saved = None
-        return {**settings, "attempts": count, "saved": saved}
+        return {**settings, "attempts": count, "limit":cap, "saved": saved}
 
     @app.delete(api + "/gemini")
     def forget():

@@ -33,6 +33,7 @@ type Resume = { name: string; id: string; size: number; created: string };
 type Gemini = {
   saved: boolean | null;
   attempts: number;
+  limit: number;
   lite: string;
   flash: string;
 };
@@ -531,7 +532,10 @@ export function Setup({
         )}
         {tab === "Gemini" && settings && (
           <>
-            <strong>Optional · {settings.attempts} Gemini attempts today</strong>
+            <strong>
+              Optional · {settings.attempts} of {settings.limit} Gemini
+              assistant attempts today
+            </strong>
             <p>
               On the free tier Google may use prompts to improve products and
               human reviewers may read them. This test sends a fixed message

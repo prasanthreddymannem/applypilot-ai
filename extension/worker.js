@@ -649,7 +649,7 @@ async function handle(msg, internal = false) {
 // Never serialize resume bytes, form values or the pairing token to disk.
 let currentRun;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function prepareInTab({ job, file, notice, check }, send) {
+async function prepareInTab({ job, file, notice, check }, send, reuseAnswers) {
   const url = formUrl(job.url);
   if (
     !url ||
@@ -703,6 +703,7 @@ async function prepareInTab({ job, file, notice, check }, send) {
       }
     };
     const result = await preparePage({
+      reuseAnswers,
       check,
       notice,
       scan,
@@ -760,7 +761,10 @@ async function prepareInTab({ job, file, notice, check }, send) {
   }
 }
 
-async function runTask({ task, kind, file, panel }, token) {
+async function runTask(
+  { task, kind, file, panel, reuseAnswers = false },
+  token,
+) {
   if (currentRun || !["discover", "batch"].includes(kind))
     throw Error("Another search is running.");
   const run = (currentRun = { task, interrupt: "" });
@@ -826,7 +830,7 @@ async function runTask({ task, kind, file, panel }, token) {
         file,
         check,
         record,
-        prepareBatch: (opts) => prepareInTab(opts, send),
+        prepareBatch: (opts) => prepareInTab(opts, send, reuseAnswers === true),
       });
   } catch {
     if (!run.interrupt) {

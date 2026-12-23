@@ -183,6 +183,10 @@ A candidate can open Prepare from chat or a saved application, compare requireme
 
 A candidate can run one public search or schedule recurring local checks without Chrome, inspect current matches and pause or clear the schedule. Discovery never submits forms. Hosted accounts support on-demand searches. The local server must stay running for recurrence. The data directory backup includes searches and practice ratings, which are excluded from JSON exports.
 
+### Agent controls
+
+Ask to search, adjust a city or salary, exclude senior positions or schedule a reminder. Review the changes in the search card. A follow-up, assessment or interview reminder updates the selected application only after confirmation and appears in Needs you when due. A role may have one active reminder. No outbound reminder is sent. Local searches work without Gemini. The assistant defaults to a maximum of 50 model attempts per day per profile. Set the server environment variable `APPLYPILOT_GEMINI_DAILY_LIMIT` between 0 and 1000 to change this application limit. Provider limits may be lower. A value of 0 disables assistant requests. Manual Gemini connection tests are separate.
+
 ### Communication and materials
 
 A candidate can review a message against a selected job and record a decision, follow-up date or draft version. Never infer a successful submission from message wording. Pasted messages are classified in the browser. Saved notes, draft versions and communications are part of application history and exports. Deleting the job deletes them.

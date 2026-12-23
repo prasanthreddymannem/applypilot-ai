@@ -12,7 +12,7 @@ from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from applications import Job, applications, evidence, posting_url
 from matching import parse, preferences, preparation_fit
@@ -38,6 +38,10 @@ class Goal(BaseModel):
     link: str = Field(default="", max_length=240)
     avoid: str = Field(default="", max_length=200)
     junior: bool = False
+    mode: Literal["", "remote", "hybrid", "onsite"] = ""
+    skill: str = Field(default="", max_length=60)
+    exclude: Literal["", "junior", "internship", "management"] = ""
+    no_move: bool = False
     recent: bool = False
     minimum: float = Field(default=0, ge=0, le=999)
     repeat: Literal["once", "hourly", "morning"] = "once"
@@ -156,6 +160,8 @@ def words(value):
     text = re.sub(r"\b(?:bangalore|blr)\b", "bengaluru", value.casefold())
     text = re.sub(r"\bhyd\b", "hyderabad", text)
     text = re.sub(r"\b(back|front)[ -]end\b", r"\1end", text)
+    text = re.sub(r"\bengineering\b", "engineer", text)
+    text = re.sub(r"\bon[ -]site\b", "onsite", text)
     return set(re.findall(r"[\w+#]+", text))
 
 
@@ -165,6 +171,12 @@ def fits(goal, item):
     if goal.junior and title & set(
         "senior sr lead principal manager staff director".split()
     ):
+        return False
+    if title & {
+        "junior": {"junior", "jr", "graduate", "intern"},
+        "internship": {"intern", "internship"},
+        "management": {"manager", "director", "head"},
+    }.get(goal.exclude, set()):
         return False
     if goal.recent:
         if not published:
@@ -261,7 +273,7 @@ class Search:
                 data.update(
                     results=results,
                     issues=issues,
-                    message=f"{len(results)} new matches",
+                    message=f"{len(results)} unsaved matches" if not goal.link else ("Posting ready" if results else "Unavailable, unreadable or already in Jobs"),
                     checked=now,
                 )
             except InterruptedError:
@@ -335,11 +347,31 @@ class Search:
                         job.role, [r.model_dump() for r in job.requirements], records
                     )
                     prefs = preferences(job.posting, records)
+                    terms = words(job.posting + " " + job.role)
+                    if not wanted:
+                        if goal.mode and goal.mode not in terms:
+                            continue
+                        if goal.mode == "remote" and re.search(
+                            r"\b(?:no remote|not remote|hybrid|on[ -]?site only|remote (?:is )?not)\b",
+                            job.posting,
+                            re.I,
+                        ):
+                            continue
+                        if goal.no_move and re.search(
+                            r"\b(?:must relocate|relocation (?:is )?required|required to relocate|mandatory relocation)\b",
+                            job.posting,
+                            re.I,
+                        ):
+                            continue
+                        if not words(goal.skill) <= terms:
+                            continue
                     pay = re.search(
                         r"\b(?:salary|ctc|pay|compensation)\s*[:\-]?\s*(?:inr|₹)?\s*(\d{1,3}(?:\.\d+)?)\s*(?:(?:-|–|to)\s*(\d{1,3}(?:\.\d+)?)\s*)?lpa\b",
                         job.posting,
                         re.I,
                     )
+                    if pay and pay[2] and float(pay[2]) < float(pay[1]):
+                        pay = None
                     if not wanted and (
                         fit["gaps"] or (pay and float(pay[2] or pay[1]) < goal.minimum)
                     ):
@@ -378,7 +410,7 @@ class Search:
             return dict(self.current(), hosted=self.hosted)
 
         @app.post(path)
-        def start(goal: Goal):
+        def start(goal: Goal, background: BackgroundTasks):
             if goal.link:
                 if not LINK.fullmatch(goal.link) or goal.repeat != "once":
                     raise HTTPException(
@@ -399,7 +431,7 @@ class Search:
                     "INSERT OR REPLACE INTO search_task(id,revision,payload,due) VALUES(1,?,?,0)",
                     (str(uuid4()), json.dumps(data)),
                 )
-            self.run()
+            background.add_task(self.run)
             return status()
 
         @app.post(path + "/{action}")
@@ -411,6 +443,8 @@ class Search:
                 raise HTTPException(409, "Search changed. Refresh first.")
             if until and not time.time() < until < time.time() + 366 * 86400:
                 raise HTTPException(422, "Choose a future date within a year.")
+            if action == "resume" and current.get("due") == 0:
+                raise HTTPException(409, "Search already queued.")
             if self.hosted and action != "cancel":
                 raise HTTPException(422, "Only cancel is available on hosted searches.")
             with self.engine.begin() as db:

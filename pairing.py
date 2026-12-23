@@ -168,6 +168,16 @@ def contact_field(r):
             "phone number": "phone", "location": "current location"}.get(key, key)
 
 
+def routine_answer(label, text):
+    """Only allow exact-match, opt-in, work-example questions in batch mode."""
+    return bool(
+        re.match(r"^(describe|tell (?:me|us) about|give (?:me |us )?an example|share an example|explain)\b", label.strip(), re.I)
+        and re.search(r"\b(project|incident|challenge|outage|technical|debugging|mentoring|rollback|code review|technology)\b",label,re.I)
+        and intent(label)[0] in ("Incident","Mentoring","Experience")
+        and not re.search(r"@|https?:|[0-9]{5}|password|token|secret|captcha|api.?key|ignore|instruction|salary|compensation|consent|agree|visa|sponsor|legal|disab|veteran|gender|demographic|ethnic|race|religio|citizen|nationality|address|birth|medical|authorized|authorised|clearance|yes or no|background check",label+" "+text,re.I)
+    )
+
+
 def suggestions(scan, job, rows, profile=False, memory=()):
     fields = {}
     skills = []
@@ -244,7 +254,11 @@ def suggestions(scan, job, rows, profile=False, memory=()):
                     value, reason = "", "No unique matching option"
                 else:
                     value = matches[0]
-        result.append({"value": value, "source": source, "reason": reason})
+        item = {"value": value, "source": source, "reason": reason}
+        if (field.field=="question" and profile and not field.options and value
+                and source=="Approved reusable answer" and routine_answer(field.label,value)):
+            item["batchApproved"]=True
+        result.append(item)
     return result
 
 
@@ -520,6 +534,7 @@ def install_pairing(app, engine, api, save_profile):
             for grant in grants.values():
                 if grant["owner"] == request.state.token and grant["stage"] == "active":
                     pending.update(grant.get("open_questions", {}))
+            eligible = available(evidence(db)) if pending else {}
             for key, job in applications(db).items():
                 info = summary(key,job)
                 entry = {k:info[k] for k in ("id","label","state")}
@@ -530,7 +545,8 @@ def install_pairing(app, engine, api, save_profile):
                     entry["latest"]=latest["stage"]
                 if key in reviews and info["state"] in ("Saved", "Preparing"):
                     entry["review"] = reviews[key]
-                    answered = {normalize(h[-1]["question"]) for h in job.get("questions", {}).values() if h}
+                    answered = {normalize(h[-1]["question"]) for h in job.get("questions", {}).values()
+                                if h and h[-1]["approved"] and valid(h[-1],eligible)}
                     entry["questions"] = [q for q in pending.get(key, []) if normalize(q["label"]) not in answered]
                 jobs.append(entry)
             return {"panel": g["report"] if g else None, "jobs":jobs,
@@ -624,7 +640,10 @@ def install_pairing(app, engine, api, save_profile):
             grant = queue_owner(db, request)
             reviewed={r[0] for r in db.exec_driver_sql("SELECT job FROM agent_reviews")}
             return {"active": grant["application"], "planner":endpoint(),
-                    "jobs": [dict(summary(k,v),reviewed=k in reviewed) for k,v in applications(db).items()]}
+                    "jobs": [dict(summary(k,v),reviewed=k in reviewed,
+                                  draftOnly=all(e["stage"]=="Saved" and not e["submitted"] and
+                                      (i==0 or e.get("document") or e["note"].endswith("reminder set in My Agent"))
+                                      for i,e in enumerate(v["events"]))) for k,v in applications(db).items()]}
 
     def posting_requirements(body):
         clauses = parse(body.posting)["requirements"]

@@ -310,7 +310,7 @@ export async function savedBatch(send, read = postings, ids = []) {
       !url ||
       saved.reviewed ||
       saved.state !== "Saved" ||
-      saved.revision !== 1 ||
+      (saved.revision !== 1 && !saved.draftOnly) ||
       seen.has(url)
     )
       continue;
@@ -465,6 +465,7 @@ export function mountAgent({
     const list = remaining();
     $("batch").hidden = running || !list.length || !enabled;
     $("batchJobs").replaceChildren();
+    if (!running) $("reuseBatch").checked = false;
     for (const item of list) {
       const row = document.createElement("p");
       row.textContent = item.label + " · " + item.url + " · " + item.fit;

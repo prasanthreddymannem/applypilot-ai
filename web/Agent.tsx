@@ -85,6 +85,18 @@ function AnswerHere({
   const [review, setReview] = useState(false);
   const [key] = useState(() => crypto.randomUUID());
   const [sources, setSources] = useState<Record<string, number>>({});
+  type Prior = {
+    id: string;
+    question: string;
+    company: string;
+    text: string;
+    sources: Record<string, number>;
+  };
+  const [prior, setPrior] = useState<Prior[]>([]);
+  const [parent, setParent] = useState<string | null>(null);
+  const [support, setSupport] = useState<
+    { id: string; title: string; version: number }[]
+  >([]);
   const [reuse, setReuse] = useState(false);
   const path = "applications/" + job.id + "/questions/";
   async function perform(save: boolean) {
@@ -103,14 +115,29 @@ function AnswerHere({
             sources,
             approved: true,
             reusable: reuse,
-            origin: Object.keys(sources).length
-              ? "Assembled from evidence"
-              : "Written by you",
+            parent,
+            origin: parent
+              ? "Previous answer"
+              : Object.keys(sources).length
+                ? "Assembled from evidence"
+                : "Written by you",
           },
           { "If-Match": "0" },
         );
         setStatus("Approved. Rescan the open form to preview your answer.");
       } else {
+        const matches = await api(path + "review", "POST", body);
+        setPrior(matches.previous);
+        setSupport(matches.evidence);
+        setParent(null);
+        setSources({});
+        if (matches.previous.length || matches.clarification) {
+          setStatus(
+            matches.clarification ||
+              "Choose an earlier answer to check and adapt, or write your own.",
+          );
+          return;
+        }
         const draft = await api(path + "compose", "POST", body);
         setSources(draft.sources);
         setText(draft.text);
@@ -144,13 +171,61 @@ function AnswerHere({
         />
       </label>
       {status && <small role="status">{status}</small>}
+      {prior.map((p) => (
+        <details key={p.id}>
+          <summary>
+            {p.company} · {p.question}
+          </summary>
+          <p>{p.text}</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setText(p.text);
+              setSources(p.sources);
+              setParent(p.id);
+              setReuse(false);
+              setReview(false);
+              setStatus("Check employer names and relevance before approving.");
+            }}
+          >
+            Use as a starting point
+          </button>
+        </details>
+      ))}
+      {support.length > 0 && (
+        <details>
+          <summary>Supporting profile details</summary>
+          {support.map((item) => (
+            <label key={item.id}>
+              <input
+                type="checkbox"
+                disabled={!!parent || busy}
+                checked={!!sources[item.id]}
+                onChange={(e) => {
+                  const selected = { ...sources };
+                  if (e.target.checked) selected[item.id] = item.version;
+                  else delete selected[item.id];
+                  setSources(selected);
+                  setReview(false);
+                  setReuse(false);
+                }}
+              />
+              {item.title} · v{item.version}
+            </label>
+          ))}
+        </details>
+      )}
+      {text.length > question.limit && (
+        <p>Shorten this answer by {text.length - question.limit} characters.</p>
+      )}
       {!text && (
         <button
           className="secondary"
           disabled={busy}
           onClick={() => perform(false)}
         >
-          Draft from verified examples
+          Find approved answers and verified examples
         </button>
       )}
       {text.trim() && (
@@ -192,6 +267,50 @@ export function Agent({
   const [fact, setFact] = useState<{ field: string; answer: string } | null>(
     null,
   );
+  const [reminder, setReminder] = useState<{
+    id: string;
+    date: string;
+    purpose: string;
+  } | null>(null);
+  async function saveReminder() {
+    if (!reminder || !reminder.id || sending) return;
+    setSending(true);
+    try {
+      const current = (await api("applications"))[reminder.id];
+      if (!current) throw Error("This job is no longer available.");
+      const latest = current.events[current.events.length - 1];
+      if (
+        latest.follow &&
+        latest.follow !== reminder.date &&
+        !confirm("Replace the existing reminder for " + latest.follow + "?")
+      )
+        return;
+      if (latest.follow !== reminder.date) {
+        await api(
+          "applications/" + reminder.id + "/events",
+          "POST",
+          {
+            stage: latest.stage,
+            follow: reminder.date,
+            note: reminder.purpose + " reminder set in My Agent",
+          },
+          { "If-Match": String(current.events.length) },
+        );
+      }
+      say(
+        "Reminder saved for " +
+          current.company +
+          " on " +
+          reminder.date +
+          ". It will appear in Needs you on that date.",
+      );
+      setReminder(null);
+    } catch (e) {
+      say(e instanceof Error ? e.message : "Could not save your reminder.");
+    } finally {
+      setSending(false);
+    }
+  }
   const [requested, setRequested] = useState("");
   const [undo, setUndo] = useState("");
   async function confirmFact(remove = false) {
@@ -325,7 +444,14 @@ export function Agent({
   );
   useEffect(() => {
     if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [messages, notice, needs, discovery.draft]);
+  }, [
+    messages,
+    notice,
+    needs,
+    !!reminder,
+    !!discovery.draft,
+    discovery.task.revision,
+  ]);
   async function act(action: string, text = "") {
     if (!p) {
       say(
@@ -383,6 +509,36 @@ export function Agent({
         return say("Please check the job link.");
       }
     }
+    if (/^https:\/\//i.test(value)) {
+      setDraft("");
+      try {
+        const url = new URL(value);
+        if (
+          url.protocol !== "https:" ||
+          url.username ||
+          url.password ||
+          url.port ||
+          url.pathname === "/" ||
+          url.pathname.length > 1200
+        )
+          return say("Use a public link to one specific job.");
+        let publicPath = url.origin + url.pathname;
+        if (/(^|\.)linkedin\.com$/i.test(url.hostname)) {
+          const key =
+            url.pathname.match(/\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/)?.[1] ||
+            url.searchParams.get("currentJobId");
+          if (!key || !/^\d+$/.test(key))
+            return say("Open the specific LinkedIn job and copy its job link.");
+          publicPath = "https://www.linkedin.com/jobs/view/" + key + "/";
+        }
+        say(
+          "I’ll carry the public link into Jobs. Paste the description there for comparison. Use the employer’s site to apply.",
+        );
+        return go("jobs", publicPath);
+      } catch {
+        return say("Please check that job link.");
+      }
+    }
     const q = value.toLowerCase().replace(/[?!.]+$/, "");
     if (/AIza|api key|password|@|(?:\d[ -]?){9}/i.test(value)) {
       setDraft("");
@@ -399,15 +555,68 @@ export function Agent({
       return;
     }
     if (
-      q === "practice" ||
-      /\b(?:mock interview|interview (?:prep\w*|practice|questions)|study plan|topics to revise)\b|\b(?:prepare|prep|practice|help|coach)\b.*\binterviews?\b/.test(
-        q,
-      )
+      !/remind me|set (?:a )?reminder/.test(q) &&
+      (q === "practice" ||
+        /\b(?:mock interview|interview (?:prep\w*|practice|questions)|study plan|topics to revise)\b|\b(?:prepare|prep|practice|help|coach)\b.*\binterviews?\b/.test(
+          q,
+        ))
     ) {
       say(
         "Opening interview practice with your saved jobs and verified profile.",
       );
       return go("prepare", q);
+    }
+    if (
+      /\b(remind me|set (?:a )?reminder|schedule (?:a )?follow[- ]?up)\b/.test(
+        q,
+      )
+    ) {
+      if (!jobs.length)
+        return say("Save the job first so I can attach the reminder to it.");
+      const matched = jobs.filter((j) =>
+        q.includes(j.label.split(" · ")[0].toLowerCase()),
+      );
+      const delay = q.match(
+        /\b(?:in|after)\s+(\d{1,3}|one|two|three|seven|a)\s+(day|week)s?\b/,
+      );
+      const when = new Date();
+      const counts: Record<string, number> = {
+        a: 1,
+        one: 1,
+        two: 2,
+        three: 3,
+        seven: 7,
+      };
+      const days = delay
+        ? (counts[delay[1]] ?? Number(delay[1])) * (delay[2] === "week" ? 7 : 1)
+        : q.includes("tomorrow")
+          ? 1
+          : q.includes("today")
+            ? 0
+            : null;
+      if (days !== null) when.setDate(when.getDate() + days);
+      setReminder({
+        id:
+          matched.length === 1
+            ? matched[0].id
+            : jobs.length === 1
+              ? jobs[0].id
+              : "",
+        date:
+          days === null
+            ? ""
+            : [
+                when.getFullYear(),
+                String(when.getMonth() + 1).padStart(2, "0"),
+                String(when.getDate()).padStart(2, "0"),
+              ].join("-"),
+        purpose: q.includes("assessment")
+          ? "Assessment"
+          : q.includes("interview")
+            ? "Interview"
+            : "Follow-up",
+      });
+      return;
     }
     if (
       /previous applications|application history|what happened to|follow.up|reminders|assessment|recruiter|referral|cover letter|email response/.test(
@@ -506,20 +715,19 @@ export function Agent({
       /every morning|daily|hourly|every hour|last 24 hours|past 24 hours/.test(
         q,
       ) ||
-      (!p && /\b(find|search|jobs|roles|openings|monitor)\b/.test(q))
+      (!p && !gemini && /\b(find|search|jobs|roles|openings|monitor)\b/.test(q))
     ) {
       say(
-        "Check the search filters. I’ll compare public postings here without opening application forms.",
+        "I’ll compare public postings with your profile here. You can adjust the filters in the search card.",
       );
       return discovery.request(value);
     }
-    if (!p) {
-      setDraft(value);
-      say(
-        "Open the paired Chrome panel first. Your instruction is still in the box.",
-      );
+    if (
+      !p &&
+      ["pause", "stop", "resume"].includes(q) &&
+      discovery.command(q + " search")
+    )
       return;
-    }
     const commands: Record<string, string> = {
       pause: "pause",
       stop: "stop",
@@ -538,14 +746,14 @@ export function Agent({
     if (/^watch https:\/\//i.test(value))
       return void act("board", value.slice(6));
 
-    if (/^https?:\/\//i.test(value))
+    if (/^http:\/\//i.test(value))
       return say(
         "Open the posting and read the current tab from the panel where permitted. For LinkedIn and Naukri paste the alert in the panel and apply manually.",
       );
     if (/^prepare (?:my )?saved (?:jobs|applications)$/.test(q))
       return act("savedbatch");
     const prepare = () =>
-      p.candidates
+      p?.candidates
         ? act("prepare")
         : saved.length
           ? act("savedbatch")
@@ -565,19 +773,19 @@ export function Agent({
     if (/^review( open)? form$/.test(q)) return inspect();
     if (/^prepare( all| these| my applications| the shortlist)?$/.test(q))
       return prepare();
-    if (gemini && p.phase !== "location") {
+    if (gemini && p?.phase !== "location") {
       setSending(true);
       let plan;
       try {
         plan = await api("agent/plan", "POST", {
           consent: true,
           text: value,
-          goal: p.goal,
-          phase: p.phase,
-          paused: p.paused,
-          candidates: p.candidates,
-          review_count: p.reviews.length,
-          verification_needed: p.reviews.some((r) =>
+          goal: p?.goal || discovery.context,
+          phase: p?.phase || "idle",
+          paused: !!p?.paused,
+          candidates: p?.candidates || 0,
+          review_count: p?.reviews.length || 0,
+          verification_needed: !!p?.reviews.some((r) =>
             /sign-in|verification/i.test(r.step),
           ),
         });
@@ -593,7 +801,19 @@ export function Agent({
               plan.goal +
               ". I’ll rank the matches locally. Check these filters before approving preparation.",
           );
+          if (!p) return discovery.request(value, plan.filters);
           return act("search", plan.goal);
+        case "practice":
+          return go("prepare", q);
+        case "materials":
+          say(
+            "Choose your job and open Materials & email. Nothing will be sent.",
+          );
+          return go("jobs");
+        case "reminders":
+          return go("needs you");
+        case "history":
+          return go("jobs");
         case "pause":
         case "next":
           return act(plan.tool);
@@ -620,6 +840,13 @@ export function Agent({
             "Which role and city should I search for? I can also filter by work mode, one required skill and minimum LPA.",
           );
       }
+    }
+    if (!p) {
+      if (/\b(find|search|jobs|roles|openings|monitor|opportunities)\b/.test(q))
+        return discovery.request(value);
+      return say(
+        "I can search for roles, review applications or help with interview practice. For browser actions, open the paired Chrome panel.",
+      );
     }
     void act("search", value);
   }
@@ -705,6 +932,56 @@ export function Agent({
                   {m.text}
                 </div>
               ))}
+              {reminder && (
+                <div className="matchCard">
+                  <strong>{reminder.purpose} reminder</strong>
+                  <label>
+                    Application
+                    <select
+                      value={reminder.id}
+                      onChange={(e) =>
+                        setReminder({ ...reminder, id: e.target.value })
+                      }
+                    >
+                      <option value="">Choose a job</option>
+                      {jobs.map((job) => (
+                        <option key={job.id} value={job.id}>
+                          {job.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Date
+                    <input
+                      type="date"
+                      value={reminder.date}
+                      onChange={(e) =>
+                        setReminder({ ...reminder, date: e.target.value })
+                      }
+                    />
+                  </label>
+                  <p>
+                    One reminder per job. Appears in Needs you when you open
+                    ApplyPilot.
+                  </p>
+                  <div className="quickReplies">
+                    <button
+                      disabled={sending || !reminder.id || !reminder.date}
+                      onClick={saveReminder}
+                    >
+                      Save reminder
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={sending}
+                      onClick={() => setReminder(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
               {discovery.card}
               {fact ? (
                 <div className="matchCard">
@@ -754,7 +1031,7 @@ export function Agent({
                     <p>{j.review}</p>
                     {j.questions?.map((q) => (
                       <AnswerHere
-                        key={q.label}
+                        key={j.id + ":" + q.label}
                         question={q}
                         job={j}
                         api={api}
@@ -932,7 +1209,9 @@ export function Agent({
               verification status are sent. Keep personal information out of
               chat.
             </small>
-            <small>Last 40 messages kept locally. {memoryError}</small>
+            <small>
+              Last 40 messages saved with your profile. {memoryError}
+            </small>
             <button
               className="plain"
               onClick={() => {
@@ -949,7 +1228,11 @@ export function Agent({
             <h2>Activity</h2>
             <div className="metrics">
               {[
-                ["Found", p?.count ?? "—", "agent"],
+                [
+                  "Found",
+                  p?.count || discovery.task.results?.length || 0,
+                  "agent",
+                ],
                 ["Applying", state ? active.length : "—", "jobs"],
                 ["Applied", state ? applied.length : "—", "jobs"],
                 ["Needs you", countText, "needs you"],
@@ -977,7 +1260,9 @@ export function Agent({
                     : p
                       ? steps[p.phase]
                       : state
-                        ? "Connect Chrome"
+                        ? discovery.searching
+                          ? "Searching public boards"
+                          : "Public search"
                         : "Checking connection…"}
               </strong>
               {p ? (
@@ -1051,10 +1336,43 @@ export function Agent({
               ) : (
                 <>
                   <p>
-                    Open the ApplyPilot side panel and pair with queue access.
-                    You can close it during active searches and approved
-                    batches.
+                    {discovery.task.message ||
+                      "Search public jobs here. Connect Chrome for form preparation."}
                   </p>
+                  <div className="quickReplies">
+                    <button
+                      disabled={discovery.searching || sending}
+                      onClick={() =>
+                        draft.trim() ? submit() : discovery.request("")
+                      }
+                    >
+                      Start
+                    </button>
+                    {discovery.task.revision && (
+                      <>
+                        {!discovery.task.hosted &&
+                          discovery.task.goal?.repeat !== "once" && (
+                            <button
+                              onClick={() =>
+                                discovery.control(
+                                  discovery.task.due == null
+                                    ? "resume"
+                                    : "pause",
+                                )
+                              }
+                            >
+                              {discovery.task.due == null ? "Resume" : "Pause"}
+                            </button>
+                          )}
+                        <button
+                          className="secondary"
+                          onClick={() => discovery.control("cancel")}
+                        >
+                          Stop and clear
+                        </button>
+                      </>
+                    )}
+                  </div>
                   <button onClick={() => go("pair")}>Connect extension</button>
                 </>
               )}

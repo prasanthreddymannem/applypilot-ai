@@ -1457,7 +1457,10 @@ const assistant = mountAgent({
   select: refreshQueue,
   backgroundRequest: async (kind, task, file) => {
     const encoded = file ? await encodeResume(file) : undefined;
+    const reuseAnswers = kind === "batch" && $("reuseBatch").checked;
+    $("reuseBatch").checked = false;
     const result = await send("background", {
+      reuseAnswers,
       kind,
       task,
       file: encoded,

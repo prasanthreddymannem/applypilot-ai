@@ -311,6 +311,27 @@ function Practice({
     setAnswer("");
   }
   const prompt = prompts[index];
+  const wordCount = answer.trim().split(/\s+/).filter(Boolean).length;
+  const feedback = [
+    wordCount < 25
+      ? "Give a concrete example with enough context for the interviewer."
+      : wordCount > 240
+        ? "Try a shorter first answer and leave details for follow-up questions."
+        : "",
+    /\b(we|our team)\b/i.test(answer) && !/\bI\b/.test(answer)
+      ? "You mentioned a team. Explain your own contribution separately."
+      : "",
+    !/\b(because|trade.off|instead|chose|compared|alternative|so that)\b/i.test(
+      answer,
+    )
+      ? "Explain why you chose this approach over another option."
+      : "",
+    !/\b(test\w*|measur\w*|check\w*|result\w*|verif\w*|impact|outcome)\b/i.test(
+      answer,
+    )
+      ? "Describe how you checked the result. Use numbers only if you can support them."
+      : "",
+  ].filter(Boolean);
   return (
     <article aria-live="polite">
       <h2>Mock interview</h2>
@@ -334,15 +355,30 @@ function Practice({
               rows={5}
               placeholder="Try your answer here. Drafts clear when you move on or leave."
               value={answer}
-              onChange={(e) => setAnswer(e.target.value)}
+              onChange={(e) => {
+                setAnswer(e.target.value);
+                setReview(false);
+              }}
             />
             {review ? (
               <>
                 <p>
                   <strong>Self-check</strong> · {prompt.tip}
                 </p>
+                <small>
+                  {wordCount} words · Local wording checks only. Check accuracy
+                  yourself.
+                </small>
+                <ul>
+                  {feedback.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
                 <div className="actions">
-                  <button disabled={writing} onClick={() => move("ready")}>
+                  <button
+                    disabled={writing || !answer.trim()}
+                    onClick={() => move("ready")}
+                  >
                     Ready
                   </button>
                   <button

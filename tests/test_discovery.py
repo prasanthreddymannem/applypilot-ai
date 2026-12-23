@@ -16,7 +16,8 @@ def test_discovery(tmp_path, monkeypatch):
     ]
     monkeypatch.setattr(discovery, "read", lambda url: {"jobs": rows})
     goal = dict(role="Java", city="Bengaluru", minimum=6, repeat="morning")
-    task = client.post("discovery", json=goal).json()
+    assert client.post("discovery", json=goal).is_success
+    task = client.get("discovery").json()
     assert task["due"] > 0 and len(task["results"]) == 1
     job = task["results"][0]["job"]
     assert job["url"].endswith("/jobs/1")
@@ -29,7 +30,8 @@ def test_discovery(tmp_path, monkeypatch):
     )
     client = client_for(tmp_path)
     assert client.get("discovery").json()["due"] is None
-    assert client.post("discovery", json=goal).json()["results"] == []
+    assert client.post("discovery", json=goal).is_success
+    assert client.get("discovery").json()["results"] == []
     assert (
         client.post("discovery", json={"link": "https://example.org/role"}).status_code
         == 422

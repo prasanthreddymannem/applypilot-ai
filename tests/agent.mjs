@@ -244,3 +244,22 @@ assert.deepEqual(
 console.log(
   "Saved batch skips submissions, earlier reviews, updates and duplicate URLs",
 );
+
+const { routineFields } = await import("../extension/prepare.js");
+const savedExample = {
+  controls: [{ field: "question", label: "Describe a technical challenge." }],
+  values: [{ value: "I tested a change.", batchApproved: true }],
+  reasons: [""],
+};
+assert.deepEqual(routineFields(savedExample, new Set()), []);
+assert.deepEqual(routineFields(savedExample, new Set(), true), [0]);
+assert.deepEqual(
+  routineFields(
+    savedExample,
+    new Set(["question:Describe a technical challenge."]),
+    true,
+  ),
+  [],
+);
+savedExample.values[0].batchApproved = false;
+assert.deepEqual(routineFields(savedExample, new Set(), true), []);

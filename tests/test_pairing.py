@@ -79,3 +79,20 @@ def test_secure_grant(tmp_path, monkeypatch):
     assert ext("fills", fill).status_code == 409
     c.delete("sessions/current").raise_for_status()
     assert ext("previews", scan).status_code == 403
+
+
+def test_work_example_scope():
+    question = "Describe a technical challenge on a project."
+    answer = "I isolated a slow query and measured the change."
+    scan = pairing.Scan(site="https://example.test", nonce=uuid4(), controls=[
+        pairing.Control(field="question", label=question, required=True)
+    ])
+    def suggestion(approved, profile=True):
+        return pairing.suggestions(scan, {}, {}, profile, approved)[0]
+    assert suggestion([(question, answer)])["batchApproved"]
+    assert not suggestion([(question, answer)], False)["value"]
+    assert not suggestion([(question, answer), (question, "Another response")])["value"]
+    assert not suggestion([("Describe another project.", answer)])["value"]
+    assert not suggestion([(question, "I discussed my salary.")]).get("batchApproved")
+    assert not pairing.routine_answer("Describe the incident and your visa status.",answer)
+    assert not pairing.routine_answer("Do you have project experience?",answer)

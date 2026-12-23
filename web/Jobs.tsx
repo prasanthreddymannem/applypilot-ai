@@ -151,6 +151,17 @@ export function Jobs({
       !confirm("Leave this job and discard unsaved changes?")
     )
       return;
+    if (target.startsWith("https://")) {
+      setDraft({ ...initial, url: target });
+      draftId.current = crypto.randomUUID();
+      setTrackingDirty(false);
+      setQuestionDirty(false);
+      setError("");
+      setId("");
+      setPage("New job");
+      void run(load);
+      return;
+    }
     void run(async () => {
       const latest = await api("applications");
       setJobs(latest);
@@ -412,6 +423,18 @@ export function Jobs({
             }}
           >
             <h1>{page === "Review" ? "Review job details" : "Add a job"}</h1>
+            {page === "New job" &&
+              draft.url.startsWith("https://") &&
+              draft.url === target && (
+                <p>
+                  Link ready ·{" "}
+                  <a href={draft.url} target="_blank" rel="noreferrer">
+                    Open posting
+                  </a>
+                  . Automatic access is off for this link. Review the address
+                  before saving.
+                </p>
+              )}
             {page === "New job" && (
               <p>
                 Paste the full posting. Include the company and role if

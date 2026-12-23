@@ -23,10 +23,18 @@ export const routine = new Set([
   "skills",
 ]);
 
-export function routineFields(data, attempted) {
+function fieldKey(field) {
+  return field.field === "question" ? "question:" + field.label : field.field;
+}
+export function routineFields(data, attempted, reuseAnswers = false) {
   return data.controls.flatMap((field, index) =>
-    routine.has(field.field) &&
-    !attempted.has(field.field) &&
+    (routine.has(field.field) ||
+      (reuseAnswers &&
+        field.field === "question" &&
+        field.label &&
+        data.values[index]?.batchApproved === true &&
+        data.controls.filter((c) => c.label === field.label).length === 1)) &&
+    !attempted.has(fieldKey(field)) &&
     !data.reasons[index] &&
     data.values[index]?.value
       ? [index]
@@ -40,6 +48,7 @@ export function formUrl(url) {
 }
 
 export async function preparePage({
+  reuseAnswers = false,
   scan,
   write,
   attach,
@@ -57,12 +66,12 @@ export async function preparePage({
     notice("Checking available fields…");
     const data = await scan();
     check();
-    const indices = routineFields(data, attempted);
+    const indices = routineFields(data, attempted, reuseAnswers);
     if (!indices.length) {
       remaining = data;
       break;
     }
-    for (const i of indices) attempted.add(data.controls[i].field);
+    for (const i of indices) attempted.add(fieldKey(data.controls[i]));
     notice("Filling " + indices.length + " verified details…");
     const { results } = await write(indices);
     const kept = indices.filter((i) => results[i] === "Filled").length;

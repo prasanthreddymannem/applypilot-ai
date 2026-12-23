@@ -7,6 +7,10 @@ type Goal = {
   link: string;
   minimum: number;
   junior: boolean;
+  skill: string;
+  mode: string;
+  exclude: string;
+  no_move: boolean;
   recent: boolean;
   avoid: string;
   repeat: "once" | "hourly" | "morning";
@@ -43,6 +47,10 @@ const empty: Goal = {
   link: "",
   minimum: 0,
   junior: false,
+  skill: "",
+  mode: "",
+  exclude: "",
+  no_move: false,
   recent: false,
   avoid: "",
   repeat: "once",
@@ -66,9 +74,22 @@ function parseGoal(text: string, previous?: Goal): Goal {
       ? "hourly"
       : "once";
   goal.junior = /avoid senior|no senior|exclude senior/i.test(text);
+  goal.mode =
+    text
+      .match(/\b(remote|hybrid|on-?site)\b/i)?.[1]
+      .toLowerCase()
+      .replace("-", "") || "";
+  goal.skill = text.match(/\b(?:with|using)\s+([\w+#.]+)/i)?.[1] || "";
+  goal.no_move = /avoid.*relocation|no relocation|without relocation/i.test(
+    text,
+  );
   const clean = text
     .toLowerCase()
-    .replace(min?.[0] || "", "")
+    .replace(min?.[0].toLowerCase() || "", "")
+    .replace(
+      /\b(?:remote|hybrid|on-?site|(?:with|using)\s+[\w+#.]+|(?:and )?(?:jobs )?requiring relocation|(?:no|without|avoid) relocation)\b/g,
+      "",
+    )
     .replace(
       /(?:posted )?(?:in the )?(?:last 24 hours|past 24 hours|today|every morning|daily|each morning|every hour|hourly)|(?:avoid|no|exclude) senior(?: positions| roles| jobs)?|suitable for my experience/g,
       "",
@@ -90,7 +111,11 @@ function parseGoal(text: string, previous?: Goal): Goal {
   if (!goal.role && previous && !previous.link)
     return {
       ...previous,
-      repeat: goal.repeat,
+      repeat: goal.repeat === "once" ? previous.repeat : goal.repeat,
+      junior: goal.junior || previous.junior,
+      no_move: goal.no_move || previous.no_move,
+      mode: goal.mode || previous.mode,
+      minimum: goal.minimum || previous.minimum,
       recent: goal.recent || previous.recent,
     };
   return goal;
@@ -102,6 +127,7 @@ export function useDiscovery(
   go: (place: string, id?: string) => void,
   preview?: (ids: string[]) => Promise<void>,
 ) {
+  const [loaded, setLoaded] = useState(false);
   const [task, setTask] = useState<Search>({ hosted: false });
   const [draft, setDraft] = useState<Goal>();
   const [error, setError] = useState("");
@@ -111,24 +137,28 @@ export function useDiscovery(
   useEffect(() => {
     setChosen([]);
   }, [task.revision]);
+  const searching = task.due != null && task.due <= Date.now() / 1000;
   useEffect(() => {
     if (!visible) return;
     let current = true;
     const poll = () =>
       api("discovery")
         .then((s) => {
-          if (current) setTask(s);
+          if (current) {
+            setTask(s);
+            setLoaded(true);
+          }
         })
         .catch(() => {
           if (current) setError("Could not refresh public searches.");
         });
     void poll();
-    const timer = setInterval(poll, busy ? 2400 : 30000);
+    const timer = setInterval(poll, busy || searching ? 2400 : 30000);
     return () => {
       current = false;
       clearInterval(timer);
     };
-  }, [visible, busy]);
+  }, [visible, busy, searching]);
   async function perform(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -160,20 +190,88 @@ export function useDiscovery(
       }
     })();
   }
-  function request(text: string) {
+  function request(text: string, filters?: Partial<Goal>) {
     try {
-      setDraft(parseGoal(text, task.goal));
+      const parsed = { ...parseGoal(text, task.goal), ...filters };
+      if (task.hosted && parsed.repeat !== "once") {
+        setDraft({ ...parsed, repeat: "once" });
+        setError(
+          "The hosted server supports one search at a time. Run ApplyPilot locally for a recurring schedule.",
+        );
+        return;
+      }
+      if (
+        text &&
+        loaded &&
+        !task.revision &&
+        !busy &&
+        parsed.repeat === "once" &&
+        (parsed.link || (parsed.role && parsed.city))
+      ) {
+        setDraft(undefined);
+        void perform(async () => {
+          setTask(await api("discovery", "POST", parsed));
+        });
+        return;
+      }
+      setDraft(parsed);
       setError("");
     } catch {
       setError("Check the posting link.");
     }
   }
   function command(text: string) {
+    const previous = draft || task.goal;
+    if (previous && !previous.link) {
+      const city = text.match(
+        /^(?:instead |only |now )?(?:search |look |find jobs )?in ([a-z .-]{2,60}?)(?: instead)?$/i,
+      );
+      const minimum = text.match(
+        /^(?:minimum|at least|nothing below|change (?:my )?minimum to)\s+(\d+(?:\.\d+)?)\s*lpa$/i,
+      );
+      const company = text.match(
+        /^(?:exclude|avoid|skip) (?:employer|company) (.{1,80})$/,
+      );
+      const preferences =
+        /^(avoid senior|exclude senior|no senior|avoid relocation|no relocation|only remote|remote only|hybrid only|no management)/.test(
+          text,
+        );
+      if (city || minimum || company || preferences) {
+        const next = { ...previous };
+        if (city) next.city = city[1];
+        if (minimum) next.minimum = Number(minimum[1]);
+        if (company)
+          next.avoid = [
+            ...new Set([
+              ...previous.avoid.split(",").map((s) => s.trim()),
+              company[1],
+            ]),
+          ]
+            .filter(Boolean)
+            .join(", ");
+        if (preferences) {
+          if (text.includes("senior")) next.junior = true;
+          if (text.includes("relocation")) next.no_move = true;
+          if (text.includes("remote")) next.mode = "remote";
+          if (text.includes("hybrid")) next.mode = "hybrid";
+          if (text.includes("management")) next.exclude = "management";
+        }
+        setDraft(next);
+        setError("");
+        return true;
+      }
+    }
     if (!task.revision) return false;
     const pause = text.match(
       /^pause (?:my )?(?:job )?search until (sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/,
     );
     if (pause) {
+      if (task.hosted || task.goal?.repeat === "once") {
+        setError(
+          "Timed pauses require a recurring search on the local server.",
+        );
+        return true;
+      }
       const when = new Date();
       const day = "sunday monday tuesday wednesday thursday friday saturday"
         .split(" ")
@@ -238,6 +336,54 @@ export function useDiscovery(
                   value={draft.city}
                   onChange={(e) => setDraft({ ...draft, city: e.target.value })}
                 />
+              </label>
+              <label>
+                Required keyword
+                <input
+                  maxLength={60}
+                  value={draft.skill || ""}
+                  onChange={(e) =>
+                    setDraft({ ...draft, skill: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Work mode
+                <select
+                  value={draft.mode || ""}
+                  onChange={(e) => setDraft({ ...draft, mode: e.target.value })}
+                >
+                  {["", "remote", "hybrid", "onsite"].map((v) => (
+                    <option key={v} value={v}>
+                      {v || "Any"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Skip roles
+                <select
+                  value={draft.exclude || ""}
+                  onChange={(e) =>
+                    setDraft({ ...draft, exclude: e.target.value })
+                  }
+                >
+                  {["", "junior", "internship", "management"].map((v) => (
+                    <option key={v} value={v}>
+                      {v || "None"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!draft.no_move}
+                  onChange={(e) =>
+                    setDraft({ ...draft, no_move: e.target.checked })
+                  }
+                />
+                Skip explicit relocation requirements
               </label>
               <label>
                 Minimum LPA · unknown pay stays in results
@@ -333,6 +479,14 @@ export function useDiscovery(
           </strong>
           {!!task.due && (
             <p>Next check {new Date(task.due * 1000).toLocaleString()}</p>
+          )}
+          {task.goal.link && !searching && !task.results?.length && (
+            <button
+              className="secondary"
+              onClick={() => go("jobs", task.goal!.link)}
+            >
+              Use this link and paste the posting
+            </button>
           )}
           {task.issues?.map((issue) => (
             <p key={issue}>{issue}</p>
@@ -445,5 +599,21 @@ export function useDiscovery(
       )}
     </>
   );
-  return { card, command, request, draft };
+  const previous = task.goal;
+  const context =
+    previous && !previous.link
+      ? [
+          previous.mode,
+          previous.role,
+          previous.city && "in " + previous.city,
+          previous.skill && "with " + previous.skill,
+          previous.junior && "exclude senior",
+          previous.exclude && "exclude " + previous.exclude,
+          previous.minimum && "minimum " + previous.minimum + " LPA",
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .slice(0, 220)
+      : "";
+  return { card, command, request, draft, context, task, searching, control };
 }
