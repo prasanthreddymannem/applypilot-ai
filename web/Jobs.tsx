@@ -12,7 +12,7 @@ import {
   FileText,
 } from "lucide-react";
 import "./jobs.css";
-import { Correspondence, type Fact } from "./Correspondence";
+import { Inbox, Correspondence, type Fact } from "./Correspondence";
 import { Questions } from "./Questions";
 type Requirement = {
   text: string;
@@ -102,6 +102,10 @@ export function Jobs({
     headers?: Record<string, string>,
   ) => Promise<any>;
 }) {
+  const [mailSelection, setMailSelection] = useState<{
+    id: string;
+    subject: string;
+  }>();
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [draft, setDraft] = useState(initial);
   const [id, setId] = useState("");
@@ -197,6 +201,7 @@ export function Jobs({
     setQuestionDirty(false);
     setTrackingDirty(false);
     setAnswersMessage("");
+    setMailSelection(undefined);
     setPage("Applications");
     setId("");
     void run(load);
@@ -351,6 +356,20 @@ export function Jobs({
                 {interviews} reached interview (
                 {Math.round((100 * interviews) / submittedJobs.length)}%)
               </p>
+            )}
+            {visible && (
+              <Inbox
+                jobs={jobs}
+                api={api}
+                choose={(key, subject) =>
+                  void run(async () => {
+                    if (!jobs[key]) return;
+                    await open(key, jobs[key]);
+                    setMailSelection({ id: key, subject });
+                    setPage("Materials & email");
+                  })
+                }
+              />
             )}
             <div className="library">
               <div className="tools">
@@ -576,6 +595,9 @@ export function Jobs({
                     <span className="badge">{last(job).stage}</span>
                   </p>
                   <h1>{job.role}</h1>
+                  <button className="secondary" onClick={() => practice(id)}>
+                    Practice for this interview
+                  </button>
                 </div>
                 <button className="secondary" onClick={() => onPair(id)}>
                   <Puzzle size={16} />
@@ -655,9 +677,7 @@ export function Jobs({
                       Refresh matches
                     </button>
                   </div>
-                  <button className="secondary" onClick={() => practice(id)}>
-                    Practice for this interview
-                  </button>
+
                   <div className="compare">
                     <div>
                       {fit.map((m, i) => (
@@ -718,6 +738,9 @@ export function Jobs({
               )}
               <div hidden={page !== "Materials & email"}>
                 <Correspondence
+                  initialSubject={
+                    mailSelection?.id === id ? mailSelection.subject : undefined
+                  }
                   key={id + ":" + job.events.length}
                   id={id}
                   api={api}
@@ -740,6 +763,7 @@ export function Jobs({
                       );
                       setJobs({ ...jobs, [id]: result });
                       setStage(last(result).stage);
+                      setMailSelection(undefined);
                       setPage("History");
                     });
                   }}

@@ -39,6 +39,7 @@
       <section id="batch" hidden>
         <strong>Prepare listed applications</strong>
         <div id="batchJobs"></div>
+        <label id="storedBatch" hidden><input type="checkbox" id="useBatchResume" /><span></span></label>
         <label>Resume for these employers (optional)
           <input id="batchFile" type="file" accept=".pdf,.docx" />
         </label>
@@ -250,8 +251,10 @@
               country, public links, employer, title, education and skills with
               this job only.</small
             >
+            <label id="storedSingle" hidden><input type="checkbox" id="useSingleResume"/><span></span></label>
             <button id="prepareSaved">Prepare this application</button>
           </section>
+          <button id="companyAssist" class="secondary" hidden>Review this permitted company form</button>
           <button id="openForm" class="secondary">Open application form</button>
           <small
             >On the new tab, open ApplyPilot from the toolbar. Complete sign-in

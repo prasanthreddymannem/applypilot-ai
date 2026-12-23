@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from applications import Job, applications, evidence, posting_url
+from applications import Job, applications, evidence, posting_url, insert_job
 from matching import parse, preferences, preparation_fit
 from planner import NoRedirect
 
@@ -31,9 +31,30 @@ LINK = re.compile(
 )
 
 
+BOARD = re.compile(
+    r"https://(job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com)/([a-zA-Z0-9_-]{1,60})/?"
+)
+
+
+def board_source(url):
+    match = BOARD.fullmatch(url)
+    if not match:
+        raise HTTPException(
+            422, "Use the public board address, without a posting ID or query string."
+        )
+    host, name = match.groups()
+    return (
+        ("job-boards.greenhouse.io" if host == "boards.greenhouse.io" else host)
+        + "/"
+        + name
+    )
+
+
 class Goal(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     role: str = Field(default="", max_length=80)
+    supervise: bool = False
+    boards: list[str] = Field(default_factory=list, max_length=5)
     city: str = Field(default="", max_length=80)
     link: str = Field(default="", max_length=240)
     avoid: str = Field(default="", max_length=200)
@@ -239,6 +260,55 @@ class Search:
             else {}
         )
 
+    def advance(self, db, data, goal):
+        """Choose the next read-only browser handoff without replaying writes."""
+        if not goal.supervise:
+            return
+        jobs = applications(db)
+        reviewed = {r[0] for r in db.exec_driver_sql("SELECT job FROM agent_reviews")}
+        queued = [
+            key
+            for key in data.get("queued", [])
+            if key in jobs
+            and key not in reviewed
+            and jobs[key]["events"][-1]["stage"] == "Saved"
+            and not any(e["submitted"] for e in jobs[key]["events"])
+        ]
+        created = []
+        for hit in data["results"]:
+            if len(queued) >= 3:
+                break
+            fit = hit["fit"]
+            if (
+                fit["gaps"]
+                or fit["checks"]
+                or not fit["matched"]
+                or hit["conflicts"]
+                or not hit["job"]["requisition"].startswith(("greenhouse/", "lever/"))
+            ):
+                continue
+            key = uuid4()
+            try:
+                insert_job(db, Job(**hit["job"]), key)
+            except HTTPException as exc:
+                if exc.status_code == 409:
+                    continue
+                raise
+            queued.append(str(key))
+            created.append(str(key))
+            hit["savedId"] = str(key)
+        data["queued"] = queued
+        if created or (queued and not data.get("handoff")):
+            data["handoff"] = str(uuid4())
+        if queued:
+            data["message"] = (
+                f"{len(queued)} queued for Chrome review. No forms submitted."
+            )
+        elif data["results"]:
+            data["message"] = (
+                "Review the matches first. None met all automatic queue checks."
+            )
+
     def run(self):
         if not self.lock.acquire(False):
             return
@@ -269,11 +339,17 @@ class Search:
                         raise InterruptedError()
 
             try:
-                results, issues = self.find(goal, progress)
+                results, issues, baseline = self.find(goal, progress)
                 data.update(
                     results=results,
                     issues=issues,
-                    message=f"{len(results)} unsaved matches" if not goal.link else ("Posting ready" if results else "Unavailable, unreadable or already in Jobs"),
+                    message=f"{len(results)} unsaved matches"
+                    if not goal.link
+                    else (
+                        "Posting ready"
+                        if results
+                        else "Unavailable, unreadable or already in Jobs"
+                    ),
                     checked=now,
                 )
             except InterruptedError:
@@ -284,10 +360,26 @@ class Search:
                     message="Could not finish this search. Check the source or retry later.",
                     checked=now,
                 )
-            data["history"] = (
-                data.get("history", []) + [dict(at=now, message=data["message"])]
-            )[-10:]
             with self.engine.begin() as db:
+                db.exec_driver_sql("BEGIN IMMEDIATE")
+                if not db.exec_driver_sql(
+                    "SELECT 1 FROM search_task WHERE revision=?", (revision,)
+                ).first():
+                    return
+                if not data["results"]:
+                    data.pop("handoff", None)
+                else:
+                    if baseline != self.profile_stamp(db):
+                        data.pop("handoff", None)
+                        data.update(
+                            results=[],
+                            message="Profile changed during ranking. Run the search again.",
+                        )
+                    else:
+                        self.advance(db, data, goal)
+                data["history"] = (
+                    data.get("history", []) + [dict(at=now, message=data["message"])]
+                )[-10:]
                 db.exec_driver_sql(
                     "UPDATE search_task SET payload=?,due=?,lease=0 WHERE revision=?",
                     (json.dumps(data), next_run(goal), revision),
@@ -295,8 +387,20 @@ class Search:
         finally:
             self.lock.release()
 
+    def profile_stamp(self, db):
+        return dict(
+            db.exec_driver_sql(
+                "SELECT id,MAX(version) FROM revisions GROUP BY id"
+            ).all()
+        )
+
     def find(self, goal, progress):
-        sources, wanted = BOARDS, ""
+        sources, wanted = (
+            list(
+                dict.fromkeys([board_source(url) for url in goal.boards] + list(BOARDS))
+            ),
+            "",
+        )
         if goal.link:
             gh, number, host, board, key = LINK.fullmatch(goal.link).groups()
             sources = [
@@ -304,6 +408,8 @@ class Search:
             ]
             wanted = number or key
         with self.engine.connect() as db:
+            db.exec_driver_sql("BEGIN")
+            baseline = self.profile_stamp(db)
             records = list(evidence(db).values())
             saved = list(applications(db).values())
         seen = {str(posting_url(j["url"])) for j in saved if j["url"]}
@@ -392,14 +498,17 @@ class Search:
                                 date=item[2],
                                 fit=fit,
                                 preferences=prefs["preferences"],
+                                conflicts=prefs["conflicts"],
                                 pay=pay[0] if pay else "LPA range unknown",
                             ),
                         )
                     )
                 except Exception:
                     issues.append("Could not evaluate a listing from " + source)
-        return [r for _, r in sorted(ranked, key=lambda p: p[0])][:6], list(
-            dict.fromkeys(issues)
+        return (
+            [r for _, r in sorted(ranked, key=lambda p: p[0])][:6],
+            list(dict.fromkeys(issues)),
+            baseline,
         )
 
     def install(self, app, api):
@@ -411,6 +520,8 @@ class Search:
 
         @app.post(path)
         def start(goal: Goal, background: BackgroundTasks):
+            for url in goal.boards:
+                board_source(url)
             if goal.link:
                 if not LINK.fullmatch(goal.link) or goal.repeat != "once":
                     raise HTTPException(

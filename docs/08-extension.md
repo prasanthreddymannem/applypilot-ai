@@ -74,3 +74,9 @@ The separate public dry scan in tests/portal-scan.mjs is manual only. Review URL
 ### Saved job batches in the source checkout
 
 With the application queue paired, choose up to three public search results and preview them in Chrome, or ask to prepare saved jobs. Only Saved entries without an earlier attempt (drafts and chat reminders are allowed) with unique Greenhouse or Lever posting URLs and matching live titles qualify. The panel rechecks up to six listings. Check the employer URLs, remove any jobs you want to skip, select a resume if needed and approve preparation. Sites may save fields immediately. A separate checkbox permits exact, unique work-example questions to use approved, reusable, source-backed answers from other jobs. The checkbox resets between batches. Similar wording requires review in chat. Review and submit each application personally. After an interruption, check existing tabs and receipts before retrying. An unresolved or changed form needs manual review.
+
+## Supervised preparation
+
+Queue pairing can optionally authorize one imported original by name. This grants the paired extension access to the entire file until revoked or expired. Removing the file blocks new downloads. Copies already transferred cannot be recalled. Leave access off to select a file yourself.
+
+On a permitted company page, select the saved job and use Review this permitted company form. Approval lasts up to ten minutes for that job, tab, document and URL on the posting origin. Check the suggested fields before filling. Handle navigation, submission and confirmation yourself. Reauthorize after changing pages. This is guided assistance, with no blanket compatibility claim for company websites. LinkedIn and Naukri remain link-only.

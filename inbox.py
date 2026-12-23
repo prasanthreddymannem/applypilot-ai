@@ -11,12 +11,39 @@ from threading import Lock
 from uuid import UUID
 
 from fastapi import HTTPException, Request
-from applications import application
+from applications import applications
 
 SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
 
 
-def subjects(client_file, job):
+def match_subject(title, jobs):
+    """Match local labels only. Never include a job search term in a Gmail request."""
+    title = " ".join(title.split()).casefold()
+
+    def contains(value):
+        value = " ".join(value.split()).casefold()
+        return len(value) >= 3 and re.search(
+            r"(?<!\w)" + re.escape(value) + r"(?!\w)", title
+        )
+
+    matches = []
+    for key, job in jobs.items():
+        company = bool(contains(job["company"]))
+        role = bool(contains(job["role"]))
+        ref = bool(contains(job["requisition"]))
+        if (company or role or ref) and job["events"][-1]["stage"] not in (
+            "Archived",
+            "Withdrawn",
+        ):
+            matches.append((4 * ref + 2 * company + role, key))
+    return [
+        key
+        for score, key in sorted(matches, reverse=True)
+        if score == max(x[0] for x in matches)
+    ]
+
+
+def subjects(client_file, jobs):
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     # The OAuth helper can log loopback callback query strings at INFO.
@@ -77,11 +104,9 @@ def subjects(client_file, job):
                     r"\b(otp|code|password|passcode)\b", title, re.I
                 ):
                     continue
-                if any(
-                    len(field) >= 3 and field.casefold() in title.casefold()
-                    for field in (job["company"], job["role"], job["requisition"])
-                ):
-                    result.append(title)
+                possible = match_subject(title, jobs)
+                if possible:
+                    result.append(dict(subject=title, jobs=possible))
         return result
 
 
@@ -97,25 +122,31 @@ def install(app, engine, api):
             and importlib.util.find_spec("google_auth_oauthlib") is not None
         }
 
+    @app.post(api + "/mail")
+    def check_all(request: Request):
+        return check(None, request)
+
     @app.post(api + "/mail/{key}")
     def check(key: UUID, request: Request):
         if not available()["enabled"]:
             raise HTTPException(409, "Configure desktop Gmail metadata access first.")
         with engine.connect() as db:
-            job = application(db, key)
-        if not job or not lock.acquire(False):
+            jobs = applications(db)
+            if key:
+                jobs = {k: j for k, j in jobs.items() if k == str(key)}
+        if not jobs or not lock.acquire(False):
             raise HTTPException(
                 409, "Select an existing job and finish any open sign-in first."
             )
         try:
-            result = subjects(config, job)
+            result = subjects(config, jobs)
             with engine.connect() as db:
                 if not db.exec_driver_sql(
                     "SELECT 1 FROM sessions WHERE token=? AND expires>?",
                     (request.state.token, time.time()),
-                ).first() or not application(db, key):
+                ).first() or not set(jobs).issubset(applications(db)):
                     raise HTTPException(401, "Session expired. Sign in again.")
-            return result
+            return [r["subject"] for r in result] if key else result
         except HTTPException:
             raise
         except Exception:

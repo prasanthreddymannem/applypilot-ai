@@ -295,7 +295,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
   );
   await page.goto("http://127.0.0.1:18767/test-form");
   await page.bringToFront();
-  const press = (id) => panel.locator(id).evaluate((el) => el.click());
+  const press = async (id) => {
+    await panel.waitForFunction(() => !document.querySelector("main").inert);
+    await panel.locator(id).evaluate((el) => el.click());
+  };
   await press("#scan");
   await panel.locator("#preview").waitFor();
   const picks = panel.locator("#fields input");
@@ -494,6 +497,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
       console.log("Chrome alarm fired, handled 429 and recovered on retry");
     }
     if (gh) {
+      await dashboard.getByText("1 watched boards", { exact: true }).waitFor();
       await dashboard
         .getByLabel("Message My Agent")
         .fill("Backend engineering jobs in Bengaluru");
@@ -755,6 +759,13 @@ sys.stdout.buffer.write(buf.getvalue())`,
     const incident = panel
       .locator("#fields .card")
       .filter({ hasText: "Describe an outage" });
+    if (gh) {
+      await incident
+        .getByText("I reverted the release.", { exact: true })
+        .waitFor();
+      assert.equal(await form.inputValue("#incident"), "");
+      await incident.getByText("Prepare answer").evaluate((el) => el.click());
+    }
     await panel
       .getByText("Use as draft", { exact: true })
       .evaluate((el) => el.click());
@@ -764,6 +775,8 @@ sys.stdout.buffer.write(buf.getvalue())`,
     );
     await press("#confirm");
     await press("#approve");
+    await panel.waitForFunction(() => !document.querySelector("main").inert);
+    await incident.getByText(/Approved answer/).waitFor();
     await incident.locator("input").evaluate((el) => el.click());
     await press("#fill");
     await panel.getByText(/Review the form\./).waitFor();
@@ -801,7 +814,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
       "Updated synthetic answer",
     );
     await press("#reviewed");
-    await panel.getByText(/Form changed/).waitFor();
+    await panel.locator("#message").getByText(/Form changed/).waitFor();
     assert.equal(await panel.locator("#pendingReceipt").isVisible(), false);
     await press("#reviewPage");
     await panel.locator("#summary").waitFor();
@@ -1062,6 +1075,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
 } catch (error) {
   if (panel)
     console.log(
+      await panel
+        .locator("#reply")
+        .innerText()
+        .catch(() => ""),
       await panel
         .locator("#message")
         .textContent({ timeout: 1000 })

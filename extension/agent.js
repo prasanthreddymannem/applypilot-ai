@@ -429,12 +429,13 @@ export function mountAgent({
     observe: scan,
     review,
     screen: ({ index }) => {
-      if (
-        observation?.controls[index]?.field !== "question" ||
-        observation.values[index].value
-      )
+      if (observation?.controls[index]?.field !== "question")
         throw Error("Scan again before choosing a question.");
-      return question(index, observation.controls[index], "");
+      return question(
+        index,
+        observation.controls[index],
+        observation.values[index].value || "",
+      );
     },
     navigate: async () => {
       const ref = boardLink(target());
@@ -760,12 +761,15 @@ export function mountAgent({
     const follow = action === "continue" ? afterObservation(data) : "ask";
     if (follow === "review") return invoke("review");
     if (action === "answer" || follow === "screen") {
-      const i = data.controls.findIndex(
+      let i = data.controls.findIndex(
         (c, i) => c.field === "question" && !data.values[i].value,
       );
+      if (i < 0 && action === "answer") {
+        i = data.controls.findIndex((c) => c.field === "question");
+      }
       if (i < 0)
         return record(
-          "No unanswered supported screening question found. Check the site.",
+          "No supported screening question found. Check the site.",
           "browser",
         );
       await invoke("screen", { index: i });

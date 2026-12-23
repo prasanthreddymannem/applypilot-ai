@@ -415,6 +415,7 @@ export function Agent({
   const waiting = jobs.filter(
     (j) =>
       j.review ||
+      !!j.questions?.length ||
       [
         "Paused",
         "Awaiting receipt",
@@ -547,6 +548,16 @@ export function Agent({
     }
     say(/^https?:\/\//i.test(value) ? "Read a job link" : value, true);
     setDraft("");
+    if (
+      /^(?:check|open|review|show)(?: my)? (?:gmail|inbox|recruiter emails?)\b/.test(
+        q,
+      )
+    ) {
+      say(
+        "Open Jobs to review recruiter updates. Gmail requires a connected desktop client and your permission.",
+      );
+      return go("jobs");
+    }
     const memory = value.match(
       /^(?:remember (?:that )?)?my (city|notice period|expected salary|work mode|country) (?:is|:)\s*(.{1,120})$/i,
     );
@@ -712,7 +723,7 @@ export function Agent({
       return say("You control submission. I can search and open a saved form.");
     if (discovery.command(q)) return;
     if (
-      /every morning|daily|hourly|every hour|last 24 hours|past 24 hours/.test(
+      /every morning|daily|hourly|every hour|last 24 hours|past 24 hours|autopilot|auto.?queue|find .*prepare .*applications/.test(
         q,
       ) ||
       (!p && !gemini && /\b(find|search|jobs|roles|openings|monitor)\b/.test(q))
@@ -1024,7 +1035,7 @@ export function Agent({
                 </div>
               )}
               {waiting
-                .filter((j) => j.review)
+                .filter((j) => j.review || j.questions?.length)
                 .map((j) => (
                   <div key={j.id} className="matchCard">
                     <strong>{j.label}</strong>

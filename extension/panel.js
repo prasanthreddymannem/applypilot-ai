@@ -1,4 +1,11 @@
-import { boardLink, postings, monitor, jobUrl, pastedJob } from "./boards.js";
+import {
+  permittedCompanyPage,
+  boardLink,
+  postings,
+  monitor,
+  jobUrl,
+  pastedJob,
+} from "./boards.js";
 import { defaults } from "./tasks.js";
 import { mountAgent } from "./agent.js";
 import { registry } from "./tools.js";
@@ -52,8 +59,20 @@ async function run(fn) {
 function click(id, fn) {
   $(id).onclick = () => run(fn);
 }
+let storedName = "";
 async function state() {
   const data = await send("state");
+  const approved = data.connected && data.queue ? data.resumeName || "" : "";
+  for (const key of ["Single", "Batch"]) {
+    const label = $("stored" + key);
+    label.hidden = !approved;
+    label.querySelector("span").textContent =
+      "Attach " +
+      approved +
+      (key === "Batch" ? " unless another file is selected" : "");
+    if (approved !== storedName) $("use" + key + "Resume").checked = !!approved;
+  }
+  storedName = approved;
   $("setup").hidden = data.connected;
   $("connected").hidden = !data.connected;
   $("pending").hidden = $("connect").hidden = !data.pending;
@@ -1063,6 +1082,9 @@ function display(job) {
   const ready = ["Preparing", "Saved"].includes(job?.state);
   const supported = !!boardLink(job?.url || "")?.id;
   $("savedQuick").hidden = !ready || !supported;
+  $("autoTrack").closest("label").hidden = !supported;
+  $("companyAssist").hidden =
+    !ready || supported || !permittedCompanyPage(job?.url);
   $("prepareSaved").textContent = "Prepare for " + (job?.label || "this job");
   $("pause").hidden = !ready && job?.state !== "Paused";
   $("pause").textContent = ready ? "Pause" : "Resume";
@@ -1174,7 +1196,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function prepare(fromPosting, batch = null) {
   const destination = formUrl(fromPosting ? $("source").value : active?.url);
   if (!destination) throw Error("Choose a hosted Greenhouse or Lever posting.");
-  const file = fromPosting ? $("quickFile").files[0] : batch?.file;
+  let file = fromPosting ? $("quickFile").files[0] : batch?.file;
   if (file) validateResume(file);
   const access = { origins: [new URL(destination).origin + "/*"] };
   if (
@@ -1185,6 +1207,21 @@ async function prepare(fromPosting, batch = null) {
     throw Error(
       "Site access declined. You can still open and preview the form manually.",
     );
+  if (
+    !file &&
+    !fromPosting &&
+    !batch &&
+    storedName &&
+    $("useSingleResume").checked
+  ) {
+    const original = await send("approvedResume", { name: storedName });
+    file = new File(
+      [Uint8Array.from(atob(original.data), (c) => c.charCodeAt(0))],
+      original.name,
+      { type: original.type },
+    );
+    validateResume(file);
+  }
   if (fromPosting) await saveJob();
   if (formUrl(active?.url) !== destination)
     throw Error("Job changed. Recheck the destination.");
@@ -1301,6 +1338,31 @@ async function prepare(fromPosting, batch = null) {
 }
 click("prepare", () => prepare(true));
 click("prepareSaved", () => prepare(false));
+click("companyAssist", async () => {
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+  });
+  if (!permittedCompanyPage(tab?.url, active?.url))
+    throw Error(
+      "Open the employer form on the saved site, then click the toolbar icon. For a different site, use manual entry.",
+    );
+  if (
+    !confirm(
+      "Only proceed if the employer permits assistance. Inspect the current form on " +
+        new URL(tab.url).origin +
+        " for " +
+        active.label +
+        "? You select which fields to share.",
+    )
+  )
+    return;
+  await send("authorizeForm", { boundTab: tab.id, expected: tab.url });
+  $("finish").hidden = $("assist").hidden = false;
+  $("autoTrack").checked = false;
+  await scan();
+  $("preview").scrollIntoView();
+});
 click("openForm", async () => {
   const ref = boardLink(active.url);
   await chrome.tabs.create({ url: ref?.id ? jobUrl(ref, true) : active.url });
@@ -1456,7 +1518,11 @@ const assistant = mountAgent({
   candidate,
   select: refreshQueue,
   backgroundRequest: async (kind, task, file) => {
-    const encoded = file ? await encodeResume(file) : undefined;
+    const encoded = file
+      ? await encodeResume(file)
+      : kind === "batch" && storedName && $("useBatchResume").checked
+        ? await send("approvedResume", { name: storedName })
+        : undefined;
     const reuseAnswers = kind === "batch" && $("reuseBatch").checked;
     $("reuseBatch").checked = false;
     const result = await send("background", {

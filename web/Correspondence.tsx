@@ -15,6 +15,7 @@ export type Fact = {
 };
 type Event = Job["events"][number];
 type Props = {
+  initialSubject?: string;
   api: (path: string, method?: string) => Promise<any>;
   id: string;
   active: boolean;
@@ -63,7 +64,88 @@ const categories = [
     "Thank you for reaching out. Could you share the role details and next steps?",
   ],
 ] as const;
+export function Inbox({
+  jobs,
+  api,
+  choose,
+}: {
+  jobs: Record<string, Job>;
+  api: Props["api"];
+  choose: (id: string, subject: string) => void;
+}) {
+  const [enabled, setEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [items, setItems] = useState<{ subject: string; jobs: string[] }[]>([]);
+  useEffect(() => {
+    let live = true;
+    api("mail")
+      .then((info) => {
+        if (live) setEnabled(info.enabled);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!enabled || !Object.keys(jobs).length) return null;
+  async function read() {
+    setItems([]);
+    setBusy(true);
+    setStatus("Authorize metadata access in the Google sign-in window.");
+    try {
+      const matches = await api("mail", "POST");
+      setItems(matches);
+      setStatus(
+        matches.length
+          ? "Check the sender and choose the matching application. Nothing has been recorded."
+          : "No matching subjects found in this sample.",
+      );
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Unable to read Gmail.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="sheet">
+      <summary>Check recruiter updates across jobs</summary>
+      <p>
+        Read up to 15 Gmail inbox subjects in one sign-in. No message bodies or
+        attachments. Matches are suggestions only.
+      </p>
+      <button disabled={busy} onClick={read}>
+        Check Gmail
+      </button>
+      <p role="status">{status}</p>
+      {items.map((item, i) => {
+        const labels = categories.filter((c) => c[1].test(item.subject));
+        return (
+          <article key={i}>
+            <strong>
+              {labels.length === 1 ? labels[0][0] : "Check message"}
+            </strong>
+            <p>{item.subject}</p>
+            {item.jobs.map(
+              (key) =>
+                jobs[key] && (
+                  <button
+                    key={key}
+                    className="secondary"
+                    onClick={() => choose(key, item.subject)}
+                  >
+                    Review for {jobs[key].role} · {jobs[key].company}
+                  </button>
+                ),
+            )}
+          </article>
+        );
+      })}
+    </details>
+  );
+}
 export function Correspondence({
+  initialSubject,
   job,
   fit,
   records,
@@ -110,6 +192,9 @@ export function Correspondence({
     const found = categories.filter((c) => c[1].test(value));
     setCategory(found.length === 1 ? found[0][0] : "");
   }
+  useEffect(() => {
+    if (initialSubject) inspect(initialSubject);
+  }, [initialSubject]);
   const [text, setText] = useState("");
   const [kind, setKind] = useState("");
   const [draft, setDraft] = useState("");

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { Job } from "./Jobs";
 
 type Goal = {
+  boards: string[];
+  supervise: boolean;
   role: string;
   city: string;
   link: string;
@@ -17,6 +19,7 @@ type Goal = {
   zone: number;
 };
 type Hit = {
+  savedId?: string;
   job: Job;
   city: string;
   date: string;
@@ -31,6 +34,7 @@ type Hit = {
   pay: string;
 };
 type Search = {
+  queued?: string[];
   goal?: Goal;
   hosted: boolean;
   message?: string;
@@ -42,6 +46,8 @@ type Search = {
 };
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
 const empty: Goal = {
+  boards: [],
+  supervise: false,
   role: "",
   city: "",
   link: "",
@@ -65,6 +71,14 @@ function parseGoal(text: string, previous?: Goal): Goal {
   }
   const min = text.match(
     /(?:minimum|at least|above|over|nothing below)?\s*(\d+(?:\.\d+)?)\s*lpa/i,
+  );
+  goal.supervise =
+    /\b(?:prepare (?:my |the )?applications|autopilot|auto.?queue)\b/i.test(
+      text,
+    );
+  text = text.replace(
+    /\b(?:and )?(?:prepare (?:my |the )?applications|autopilot|auto.?queue)\b/gi,
+    "",
   );
   goal.minimum = Number(min?.[1] || 0);
   goal.recent = /last 24 hours|past 24 hours|today/i.test(text);
@@ -204,6 +218,7 @@ export function useDiscovery(
         text &&
         loaded &&
         !task.revision &&
+        !parsed.supervise &&
         !busy &&
         parsed.repeat === "once" &&
         (parsed.link || (parsed.role && parsed.city))
@@ -293,6 +308,10 @@ export function useDiscovery(
   const selections =
     task.results?.filter((hit) => chosen.includes(hit.job.url)) || [];
   async function save(job: Job) {
+    const queued = task.results?.find(
+      (hit) => hit.job.url === job.url,
+    )?.savedId;
+    if (queued) return queued;
     if (saved[job.url]) return saved[job.url];
     const id = crypto.randomUUID();
     await api("applications?key=" + id, "POST", job);
@@ -308,7 +327,14 @@ export function useDiscovery(
           onSubmit={(e) => {
             e.preventDefault();
             void perform(async () => {
-              setTask(await api("discovery", "POST", draft));
+              setTask(
+                await api("discovery", "POST", {
+                  ...draft,
+                  boards: (draft.boards || [])
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                }),
+              );
               setDraft(undefined);
             });
           }}
@@ -448,6 +474,38 @@ export function useDiscovery(
                   </select>
                 </label>
               )}
+              <label>
+                Additional public boards (optional)
+                <textarea
+                  rows={2}
+                  placeholder="One Greenhouse, Lever or Ashby board URL per line"
+                  value={(draft.boards || []).join("\n")}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      boards: e.target.value.split(/\r?\n/),
+                    })
+                  }
+                />
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!draft.supervise}
+                  onChange={(e) =>
+                    setDraft({ ...draft, supervise: e.target.checked })
+                  }
+                />
+                Supervised Autopilot · shortlist and prepare
+              </label>
+              {draft.supervise && (
+                <p>
+                  Save up to three Greenhouse or Lever matches with verified
+                  skills and no flagged conflicts. Your paired Chrome panel will
+                  preview them when idle. Approve the batch before sharing. You
+                  review and submit each form.
+                </p>
+              )}
               <small>
                 Checks Stripe, Veeva (first 100), Databricks and Grafana Labs.
                 Reviews up to 12 listings and shows up to 6 matches.
@@ -477,6 +535,22 @@ export function useDiscovery(
             {task.goal.role || "Linked posting"} {task.goal.city} ·{" "}
             {task.message}
           </strong>
+          {!!task.queued?.length && (
+            <div className="quickReplies">
+              {preview ? (
+                <button disabled={busy} onClick={() => preview(task.queued!)}>
+                  Review in Chrome
+                </button>
+              ) : (
+                <button className="secondary" onClick={() => go("pair")}>
+                  Connect Chrome for preparation
+                </button>
+              )}
+              <button className="plain" onClick={() => go("jobs")}>
+                View saved jobs
+              </button>
+            </div>
+          )}
           {!!task.due && (
             <p>Next check {new Date(task.due * 1000).toLocaleString()}</p>
           )}
@@ -532,61 +606,67 @@ export function useDiscovery(
               </button>
             </div>
           )}
-          {task.results?.map(({ job, city, date, fit, pay, preferences }) => (
-            <details key={job.url}>
-              <summary>
-                {job.role} · {job.company} · {city}
-              </summary>
-              {(!preview ||
-                !job.url.startsWith("https://jobs.ashbyhq.com/")) && (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={chosen.includes(job.url)}
-                    disabled={
-                      busy ||
-                      (selections.length >= 3 && !chosen.includes(job.url))
+          {task.results?.map(
+            ({ job, city, date, fit, pay, preferences, savedId }) => (
+              <details key={job.url}>
+                <summary>
+                  {job.role} · {job.company} · {city}
+                </summary>
+                {(!preview ||
+                  !job.url.startsWith("https://jobs.ashbyhq.com/")) && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={chosen.includes(job.url)}
+                      disabled={
+                        busy ||
+                        (selections.length >= 3 && !chosen.includes(job.url))
+                      }
+                      onChange={(e) =>
+                        setChosen(
+                          e.target.checked
+                            ? [...selections.map((s) => s.job.url), job.url]
+                            : chosen.filter((url) => url !== job.url),
+                        )
+                      }
+                    />
+                    Select for batch (up to 3)
+                  </label>
+                )}
+                <p>
+                  {date && new Date(date).toLocaleDateString()} {pay}
+                </p>
+                <p>
+                  {fit.matched} matched · {fit.related} related · {fit.missing}{" "}
+                  missing
+                </p>
+                <p>
+                  {[...fit.gaps, ...fit.checks, ...preferences].join(" · ")}
+                </p>
+                <details>
+                  <summary>Read posting</summary>
+                  <p style={{ whiteSpace: "pre-wrap" }}>{job.posting}</p>
+                </details>
+                <div className="quickReplies">
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      perform(async () => {
+                        go("jobs", await save(job));
+                      })
                     }
-                    onChange={(e) =>
-                      setChosen(
-                        e.target.checked
-                          ? [...selections.map((s) => s.job.url), job.url]
-                          : chosen.filter((url) => url !== job.url),
-                      )
-                    }
-                  />
-                  Select for batch (up to 3)
-                </label>
-              )}
-              <p>
-                {date && new Date(date).toLocaleDateString()} {pay}
-              </p>
-              <p>
-                {fit.matched} matched · {fit.related} related · {fit.missing}{" "}
-                missing
-              </p>
-              <p>{[...fit.gaps, ...fit.checks, ...preferences].join(" · ")}</p>
-              <details>
-                <summary>Read posting</summary>
-                <p style={{ whiteSpace: "pre-wrap" }}>{job.posting}</p>
+                  >
+                    {savedId || saved[job.url]
+                      ? "Open saved job"
+                      : "Save and analyze"}
+                  </button>
+                  <a href={job.url} target="_blank" rel="noreferrer">
+                    View original
+                  </a>
+                </div>
               </details>
-              <div className="quickReplies">
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    perform(async () => {
-                      go("jobs", await save(job));
-                    })
-                  }
-                >
-                  {saved[job.url] ? "Open saved job" : "Save and analyze"}
-                </button>
-                <a href={job.url} target="_blank" rel="noreferrer">
-                  View original
-                </a>
-              </div>
-            </details>
-          ))}
+            ),
+          )}
           <details>
             <summary>Recent searches</summary>
             {task.history?.map((h) => (

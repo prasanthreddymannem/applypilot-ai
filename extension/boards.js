@@ -3,6 +3,32 @@ export const hosts = {
   greenhouse: "https://boards-api.greenhouse.io",
   lever: "https://api.lever.co",
 };
+export function permittedCompanyPage(address, posting = address) {
+  try {
+    const url = new URL(address),
+      job = new URL(posting);
+    if (
+      url.origin !== job.origin ||
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      job.username ||
+      job.password ||
+      url.port
+    )
+      return false;
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    return (
+      /\.[a-z]{2,}$/.test(host) &&
+      !/\.(local|localhost|internal)$/.test(host) &&
+      !/(^|\.)(linkedin\.com|naukri\.com|indeed\.[a-z.]+|wellfound\.com|greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workday\.com|workdayjobs\.com|google\.com|microsoftonline\.com|okta\.com|auth0\.com)$/i.test(
+        host,
+      )
+    );
+  } catch {
+    return false;
+  }
+}
 export function boardLink(value) {
   let url;
   try {

@@ -4,6 +4,21 @@ import { constraints } from "../extension/agent.js";
 import { registry, afterObservation } from "../extension/tools.js";
 import { preparePage } from "../extension/prepare.js";
 
+import { permittedCompanyPage } from "../extension/boards.js";
+const employer = "https://careers.example.org/job";
+assert.ok(permittedCompanyPage(employer + "/form", employer));
+assert.ok(
+  !permittedCompanyPage("https://careers.example.org.other.org/", employer),
+);
+for (const url of [
+  "https://www.linkedin.com/jobs",
+  "https://naukri.com",
+  "https://127.0.0.1",
+  "http://example.org",
+  "https://login.okta.com",
+])
+  assert.ok(!permittedCompanyPage(url));
+
 for (const stop of [true, false]) {
   let reads = 0,
     writes = 0;

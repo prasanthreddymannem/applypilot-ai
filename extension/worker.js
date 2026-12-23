@@ -1,4 +1,4 @@
-import { boardLink, monitor, jobUrl } from "./boards.js";
+import { permittedCompanyPage, boardLink, monitor, jobUrl } from "./boards.js";
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "board") monitor();
 });
@@ -416,10 +416,17 @@ async function page(tab, command, payload, documentId) {
 }
 async function handle(msg, internal = false) {
   const storage = chrome.storage.session;
-  const { token, handle, label, scan, queue, profile } =
+  const { token, handle, label, scan, queue, profile, resumeName } =
     await storage.get(null);
   if (msg.action === "state")
-    return { connected: !!token, pending: !!handle, label, queue, profile };
+    return {
+      connected: !!token,
+      pending: !!handle,
+      label,
+      queue,
+      profile,
+      resumeName,
+    };
   if (msg.action === "pair") {
     if (hosted && !/^[0-9a-f]{32}$/.test(msg.code))
       throw Error("Use the pairing code from this hosted site.");
@@ -474,11 +481,18 @@ async function handle(msg, internal = false) {
     await storage.remove("scan");
     return result;
   }
+  if (
+    msg.action === "approvedResume" &&
+    queue &&
+    resumeName &&
+    msg.name === resumeName
+  )
+    return call("resume", {}, token);
   if (msg.action === "list") return call("queue", {}, token);
   if (msg.action === "assess") return call("assess", msg.body, token);
   if (msg.action === "suggest") return call("suggest", msg.body, token);
   if (["choose", "capture", "progress"].includes(msg.action)) {
-    await storage.remove("scan");
+    await storage.remove(["scan", "companyPage"]);
     if (msg.action === "choose")
       return call("queue/" + msg.application, {}, token);
     return call(msg.action, msg.body, token);
@@ -502,9 +516,15 @@ async function handle(msg, internal = false) {
   let inspectedDocument;
   if (
     queue &&
-    ["scan", "reviewPage", "attach", "receipt", "fill", "nextStep"].includes(
-      msg.action,
-    )
+    [
+      "authorizeForm",
+      "scan",
+      "reviewPage",
+      "attach",
+      "receipt",
+      "fill",
+      "nextStep",
+    ].includes(msg.action)
   ) {
     const data = await call("queue", {}, token);
     const job = data.jobs.find((j) => j.id === data.active);
@@ -518,18 +538,72 @@ async function handle(msg, internal = false) {
       throw Error("Check the current stage in the queue.");
     const expected = boardLink(job.url),
       actual = boardLink(tab?.url || "");
-    if (!expected?.id || !actual?.id || jobUrl(expected) !== jobUrl(actual))
+    let companyPage;
+    if (!expected?.id && !internal && permittedCompanyPage(tab?.url, job.url)) {
+      if (["nextStep", "receipt"].includes(msg.action))
+        throw Error(
+          "Handle navigation and confirmation yourself on this site.",
+        );
+      const signature = Array.from(
+        new Uint8Array(
+          await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(tab.url),
+          ),
+        ),
+      ).join(".");
+      if (msg.action === "authorizeForm") {
+        if (msg.expected !== tab.url || msg.boundTab !== tab.id)
+          throw Error("The selected page changed.");
+        await storage.remove(["scan", "companyPage"]);
+        const [check] = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: inspectPage,
+          args: [tab.url, null, "scan", null],
+        });
+        if (!check?.documentId || check.result?.error || check.result?.receipt)
+          throw Error(check?.result?.error || "Check this form manually.");
+        await storage.set({
+          companyPage: {
+            job: job.id,
+            tab: tab.id,
+            signature,
+            doc: check.documentId,
+            expires: Date.now() + 600000,
+          },
+        });
+        return { approved: true };
+      }
+      companyPage = (await storage.get("companyPage")).companyPage;
+      if (
+        !companyPage ||
+        companyPage.job !== job.id ||
+        companyPage.tab !== tab.id ||
+        companyPage.signature !== signature ||
+        companyPage.expires <= Date.now()
+      )
+        throw Error(
+          "Choose Review this permitted company form again for the current page.",
+        );
+    } else if (
+      msg.action === "authorizeForm" ||
+      !expected?.id ||
+      !actual?.id ||
+      jobUrl(expected) !== jobUrl(actual)
+    )
       throw Error(
-        "Open this job’s hosted form and click the extension icon there. For other sites use manual entry.",
+        "Open this job’s application form and click the extension icon there.",
       );
     if (
       msg.action !== "receipt" &&
-      expected.portal === "lever" &&
+      expected?.portal === "lever" &&
       !new URL(tab.url).pathname.match(/\/apply\/?$/)
     )
       throw Error("Open the Lever application form first.");
     const [read] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: companyPage
+        ? { tabId: tab.id, documentIds: [companyPage.doc] }
+        : { tabId: tab.id },
       func: inspectPage,
       args: [
         tab.url,
@@ -544,7 +618,10 @@ async function handle(msg, internal = false) {
     if (msg.action !== "receipt" && read.result.receipt)
       throw Error("Check for an existing submission before proceeding.");
     if (!["scan", "fill"].includes(msg.action))
-      return { ...read.result, site: actual.portal };
+      return {
+        ...read.result,
+        site: actual?.portal || new URL(tab.url).origin,
+      };
   }
   if (msg.action === "scan") {
     if (

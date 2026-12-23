@@ -16,6 +16,10 @@ export function Pairings({
   const [jobs, setJobs] = useState<
     Record<string, { company: string; role: string }>
   >({});
+  const [files, setFiles] = useState<
+    { id: string; name: string; size: number }[]
+  >([]);
+  const [scope, setScope] = useState(initial || "queue");
   const [grants, setGrants] = useState<Grant[]>([]);
   const [code, setCode] = useState({ id: "", code: "" });
   const [error, setError] = useState("");
@@ -34,9 +38,14 @@ export function Pairings({
     }
   }
   useEffect(() => {
-    void act(async () => setJobs(await api("applications"))).finally(() =>
-      setLoading(false),
-    );
+    void act(async () => {
+      setJobs(await api("applications"));
+      setFiles(
+        (await api("resumes")).filter(
+          (r: { size: number }) => r.size > 0 && r.size <= 10485760,
+        ),
+      );
+    }).finally(() => setLoading(false));
     const interval = setInterval(
       () => void refresh().catch((e) => setError(String(e))),
       2500,
@@ -48,6 +57,7 @@ export function Pairings({
       onSubmit={(e) => {
         e.preventDefault();
         const application = new FormData(e.currentTarget).get("job");
+        const resume = new FormData(e.currentTarget).get("resume") || null;
         setCopied(false);
         void act(async () =>
           setCode(
@@ -55,9 +65,9 @@ export function Pairings({
               "pairing-codes",
               "POST",
               application === "profile"
-                ? { queue: true, profile: true }
+                ? { queue: true, profile: true, resume }
                 : application === "queue"
-                  ? { queue: true }
+                  ? { queue: true, resume }
                   : { application },
             ),
           ),
@@ -115,7 +125,8 @@ export function Pairings({
               name="job"
               required
               key={Object.keys(jobs).length}
-              defaultValue={initial || "queue"}
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
             >
               <option value="">Choose a saved job</option>
               {Object.entries(jobs).map(([id, j]) => (
@@ -139,6 +150,24 @@ export function Pairings({
             Chrome can edit shared contacts and preferences and add verified
             skills, roles and education.
           </p>
+          {files.length > 0 && ["queue", "profile"].includes(scope) && (
+            <label>
+              Resume access for this pairing
+              <select name="resume" defaultValue="">
+                <option value="">No stored file access</option>
+                {files.map((f) => (
+                  <option value={f.id} key={f.id}>
+                    {f.name} · {Math.ceil(f.size / 1024)} KB
+                  </option>
+                ))}
+              </select>
+              <small>
+                Choosing a file lets the paired extension read the entire
+                original, including private contact details. It will be selected
+                for approved batches until you disconnect.
+              </small>
+            </label>
+          )}
           <button>Create pairing code</button>
         </>
       )}

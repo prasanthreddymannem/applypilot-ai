@@ -1,5 +1,6 @@
 """Short-lived, owner-authorized extension grants for the local single process."""
 
+import base64
 import hashlib
 import json
 import re
@@ -21,6 +22,7 @@ from planner import Proposal, endpoint, suggest
 
 
 class Code(BaseModel):
+    resume: UUID|None=None
     application: UUID | None = None
     queue: bool = False
     profile: bool = False
@@ -391,6 +393,13 @@ def install_pairing(app, engine, api, save_profile):
                 raise HTTPException(422, "Choose queue or single job.")
             if not body.queue and not job:
                 raise HTTPException(404, "Choose a saved application.")
+            resume=None
+            if body.resume:
+                if not body.queue:
+                    raise HTTPException(422,"Resume sharing requires a queue grant.")
+                resume=db.exec_driver_sql("SELECT name,digest FROM resumes WHERE id=? AND length(content) BETWEEN 1 AND 10485760",(str(body.resume),)).first()
+                if not resume:
+                    raise HTTPException(409,"Reopen pairing and select an available resume.")
             code = secrets.token_hex(8)
             key = str(uuid4())
             grants[key] = {
@@ -398,6 +407,7 @@ def install_pairing(app, engine, api, save_profile):
                 "application": str(body.application) if body.application else None,
                 "queue": body.queue,
                 "profile": body.profile,
+                "resume": (str(body.resume),resume.digest,resume.name) if resume else None,
                 "stage": "code",
                 "label": "Queue + profile · read and edit shared details" if body.profile else
                          "Application queue · all jobs" if body.queue else job["company"] + " · " + job["role"],
@@ -405,6 +415,8 @@ def install_pairing(app, engine, api, save_profile):
                 "hash": hash_secret(code),
                 "expires": monotonic() + 120,
             }
+            if resume:
+                grants[key]["label"]+=" · Can read "+resume.name
             return {"code": getattr(app.state,"extension_route","")+code, "id": key}
 
     @app.get(api + "/pairings")
@@ -444,7 +456,7 @@ def install_pairing(app, engine, api, save_profile):
                 origin=request.headers["origin"],
                 hash=hash_secret(handle),
             )
-            return {"handle": handle, "label": grant["label"]}
+            return {"handle": handle, "label": grant["label"].split(" · Can read ")[0]}
 
     @app.post(ext + "/token")
     def exchange(body: Secret, request: Request):
@@ -454,7 +466,8 @@ def install_pairing(app, engine, api, save_profile):
             grant.update(
                 stage="active", hash=hash_secret(token), expires=monotonic() + 1800
             )
-            return {"token": token, "label": grant["label"], "queue": grant["queue"], "profile":grant["profile"]}
+            return {"token": token, "label": grant["label"], "queue": grant["queue"], "profile":grant["profile"],
+                    "resumeName":grant["resume"][2] if grant["resume"] else ""}
 
     @app.post(ext + "/disconnect")
     def disconnect(request: Request):
@@ -468,6 +481,20 @@ def install_pairing(app, engine, api, save_profile):
         if not grant["queue"]:
             raise HTTPException(403, "Pair with Application queue to manage multiple jobs.")
         return grant
+
+    @app.post(ext+"/resume")
+    def approved_resume(request: Request):
+        with lock,engine.connect() as db:
+            grant=queue_owner(db,request)
+            if not grant.get("resume"):
+                raise HTTPException(403,"This pairing has no resume access.")
+            key,digest,name=grant["resume"]
+            raw=db.exec_driver_sql("SELECT content FROM resumes WHERE id=? AND digest=? AND name=?",
+                                   (key,digest,name)).scalar()
+        if not raw or hashlib.sha256(raw).hexdigest()!=digest:
+            raise HTTPException(409,"The authorized resume changed or was removed. Select another file.")
+        mime="application/pdf" if name.lower().endswith(".pdf") else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        return {"name":name,"type":mime,"data":base64.b64encode(raw).decode("ascii")}
 
     def summary(key, job):
         events = job["events"]
@@ -515,6 +542,17 @@ def install_pairing(app, engine, api, save_profile):
                         command.revision==report.revision and not report.busy)):
                     return {"command":command}
                 grant["feedback"]="The browser changed before the request arrived. Check its current step."
+            elif (not report.busy and not report.paused and report.phase in ("idle","done")
+                  and not report.candidates and not report.reviews):
+                row=db.exec_driver_sql("SELECT payload FROM search_task WHERE lease=0").first()
+                task=json.loads(row.payload) if row else {}
+                handoff=task.get("handoff")
+                if (handoff and handoff!=grant.get("offered") and task.get("queued")
+                        and task.get("message")!="Paused"):
+                    # Preview only. The panel must obtain fresh approval for any site write.
+                    grant["offered"]=handoff
+                    return {"command":AgentCommand(revision=report.revision,action="savedbatch",
+                                                   text=",".join(task["queued"][:3]))}
             return {}
 
     def panels(request):
@@ -525,8 +563,8 @@ def install_pairing(app, engine, api, save_profile):
     @app.get(api+"/agent")
     def agent_status(request: Request):
         with lock, engine.connect() as db:
-            available = panels(request)
-            g = available[0] if len(available)==1 else None
+            connected = panels(request)
+            g = connected[0] if len(connected)==1 else None
             jobs = []
             reviews = dict(db.exec_driver_sql("SELECT job,step FROM agent_reviews").all())
             # Only the issuing login can see recently observed questions.
@@ -545,13 +583,14 @@ def install_pairing(app, engine, api, save_profile):
                     entry["latest"]=latest["stage"]
                 if key in reviews and info["state"] in ("Saved", "Preparing"):
                     entry["review"] = reviews[key]
+                if key in pending and info["state"] in ("Saved", "Preparing"):
                     answered = {normalize(h[-1]["question"]) for h in job.get("questions", {}).values()
                                 if h and h[-1]["approved"] and valid(h[-1],eligible)}
                     entry["questions"] = [q for q in pending.get(key, []) if normalize(q["label"]) not in answered]
                 jobs.append(entry)
             return {"panel": g["report"] if g else None, "jobs":jobs,
                     "pending":bool(g and g.get("pending_command")),
-                    "feedback": "Close extra paired panels." if len(available)>1 else
+                    "feedback": "Close extra paired panels." if len(connected)>1 else
                     (g.get("feedback","") if g else "")}
 
     @app.post(api+"/agent")
