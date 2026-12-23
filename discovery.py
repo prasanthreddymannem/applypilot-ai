@@ -321,8 +321,8 @@ class Search:
                 if not row:
                     return
                 if not db.exec_driver_sql(
-                    "UPDATE search_task SET lease=? WHERE revision=? AND lease<=?",
-                    (now + 240, row.revision, now),
+                    "UPDATE search_task SET lease=? WHERE revision=? AND lease<=? AND due<=?",
+                    (now + 240, row.revision, now, now),
                 ).rowcount:
                     return
             data = json.loads(row.payload)
@@ -333,8 +333,8 @@ class Search:
                 data["message"] = message
                 with self.engine.begin() as db:
                     if not db.exec_driver_sql(
-                        "UPDATE search_task SET payload=? WHERE revision=?",
-                        (json.dumps(data), revision),
+                        "UPDATE search_task SET payload=? WHERE revision=? AND lease=?",
+                        (json.dumps(data), revision, now + 240),
                     ).rowcount:
                         raise InterruptedError()
 
@@ -363,7 +363,8 @@ class Search:
             with self.engine.begin() as db:
                 db.exec_driver_sql("BEGIN IMMEDIATE")
                 if not db.exec_driver_sql(
-                    "SELECT 1 FROM search_task WHERE revision=?", (revision,)
+                    "SELECT 1 FROM search_task WHERE revision=? AND lease=?",
+                    (revision, now + 240),
                 ).first():
                     return
                 if not data["results"]:
@@ -529,8 +530,6 @@ class Search:
                     )
             elif not words(goal.role):
                 raise HTTPException(422, "Which role should I look for?")
-            if self.hosted and goal.repeat != "once":
-                raise HTTPException(422, "Recurring searches need the local server.")
             if self.lock.locked() or time.monotonic() - self.last < 30:
                 raise HTTPException(
                     429, "Please wait for the current search or retry after 30 seconds."
@@ -556,8 +555,6 @@ class Search:
                 raise HTTPException(422, "Choose a future date within a year.")
             if action == "resume" and current.get("due") == 0:
                 raise HTTPException(409, "Search already queued.")
-            if self.hosted and action != "cancel":
-                raise HTTPException(422, "Only cancel is available on hosted searches.")
             with self.engine.begin() as db:
                 if action == "cancel":
                     db.exec_driver_sql(

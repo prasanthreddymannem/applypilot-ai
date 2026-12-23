@@ -105,7 +105,11 @@ def test_supervised_handoff_and_scoped_resume(tmp_path, monkeypatch):
         events=[],
     )
     assert post("sync", dict(report, busy=True)).json() == {}
-    command = post("sync", report).json()["command"]
+    report["delivery"] = ""
+    response = post("sync", report).json()
+    assert post("sync", report).json() == response
+    report["delivery"] = response["delivery"]
+    command = response["command"]
     assert command["action"] == "savedbatch" and command["text"] == task["queued"][0]
     assert post("sync", report).json() == {}
     key = task["queued"][0]
@@ -142,3 +146,51 @@ def test_mail_candidates():
     assert match_subject("Alpine update", jobs) == []
     assert set(match_subject("Pine interview", jobs)) == {"a", "b"}
     assert match_subject("Pine interview ABC123", jobs) == ["a"]
+
+
+def test_mail_stage_is_conservative():
+    from inbox import update_stage
+
+    job = dict(
+        company="Pine",
+        role="Engineer",
+        requisition="",
+        events=[dict(stage="Applied", submitted=True, at="2025-01-01T00:00:00+00:00")],
+    )
+    for subject in (
+        "Pine Interview invitation",
+        "Pine Engineer Interview invitation cancelled",
+        "Pine Engineer Offer",
+    ):
+        assert not update_stage(job, subject, 1750000000)
+    subject = "Pine Engineer Interview invitation"
+    assert update_stage(job, subject, 1750000000)
+    assert not update_stage(job, subject, 1750000000)
+    assert job["events"][-1]["stage"] == "Interviewing"
+
+
+def test_scheduled_account_recovery(tmp_path, monkeypatch):
+    from cloud import scheduled_accounts
+    from types import SimpleNamespace
+    from threading import Event
+    import sqlite3
+
+    path = tmp_path / "users" / ("a" * 64)
+    path.mkdir(parents=True)
+    c = client_for(path)
+    monkeypatch.setattr(discovery, "BOARDS", ("job-boards.greenhouse.io/example",))
+    reads = []
+
+    def board(url):
+        reads.append(url)
+        return {"jobs": []}
+
+    monkeypatch.setattr(discovery, "read", board)
+    c.post("discovery", json={"role": "Java", "repeat": "hourly"}).raise_for_status()
+    with sqlite3.connect(path / "bank.sqlite3") as db:
+        db.execute("UPDATE search_task SET due=1,lease=1")
+    reads.clear()
+    for _ in range(2):
+        scheduled_accounts(SimpleNamespace(root=tmp_path, legacy=None), Event())
+    assert len(reads) == 1
+    assert c.get("discovery").json()["due"] > 1

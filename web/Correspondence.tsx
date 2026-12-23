@@ -65,10 +65,12 @@ const categories = [
   ],
 ] as const;
 export function Inbox({
+  reload,
   jobs,
   api,
   choose,
 }: {
+  reload: () => Promise<void>;
   jobs: Record<string, Job>;
   api: Props["api"];
   choose: (id: string, subject: string) => void;
@@ -76,7 +78,16 @@ export function Inbox({
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [items, setItems] = useState<{ subject: string; jobs: string[] }[]>([]);
+  const [items, setItems] = useState<
+    { subject: string; jobs: string[]; updated?: string }[]
+  >([]);
+  const [automatic, setAutomatic] = useState(false);
+  const [watching, setWatching] = useState(false);
+  useEffect(() => {
+    if (!watching || busy) return;
+    const timer = window.setTimeout(() => void read(true), 300000);
+    return () => clearTimeout(timer);
+  }, [watching, busy]);
   useEffect(() => {
     let live = true;
     api("mail")
@@ -89,19 +100,30 @@ export function Inbox({
     };
   }, []);
   if (!enabled || !Object.keys(jobs).length) return null;
-  async function read() {
+  async function read(poll = false) {
     setItems([]);
     setBusy(true);
-    setStatus("Authorize metadata access in the Google sign-in window.");
+    setStatus(
+      poll
+        ? "Checking Gmail…"
+        : "Authorize metadata access in the Google sign-in window.",
+    );
     try {
-      const matches = await api("mail", "POST");
+      const matches = await api(
+        "mail" + (automatic ? "?automatic=true&poll=" + poll : ""),
+        "POST",
+      );
+      setWatching(automatic);
       setItems(matches);
+      if (matches.some((item: { updated?: string }) => item.updated))
+        await reload();
       setStatus(
         matches.length
-          ? "Check the sender and choose the matching application. Nothing has been recorded."
+          ? "Check the sender and verify any status changes in Jobs."
           : "No matching subjects found in this sample.",
       );
     } catch (e) {
+      setWatching(false);
       setStatus(e instanceof Error ? e.message : "Unable to read Gmail.");
     } finally {
       setBusy(false);
@@ -112,9 +134,28 @@ export function Inbox({
       <summary>Check recruiter updates across jobs</summary>
       <p>
         Read up to 15 Gmail inbox subjects in one sign-in. No message bodies or
-        attachments. Matches are suggestions only.
+        attachments. Review uncertain matches yourself.
       </p>
-      <button disabled={busy} onClick={read}>
+      <label>
+        <input
+          type="checkbox"
+          checked={automatic}
+          disabled={busy}
+          onChange={(e) => {
+            setAutomatic(e.target.checked);
+            if (!e.target.checked) {
+              setWatching(false);
+              void api("mail", "DELETE").catch(() =>
+                setStatus("Could not disconnect. Sign out."),
+              );
+            }
+          }}
+        />{" "}
+        Update clear interview and assessment matches every five minutes while
+        this list stays open. Keeps access in memory for up to 50 minutes.
+        Uncheck to disconnect.
+      </label>
+      <button disabled={busy} onClick={() => void read()}>
         Check Gmail
       </button>
       <p role="status">{status}</p>
@@ -126,6 +167,7 @@ export function Inbox({
               {labels.length === 1 ? labels[0][0] : "Check message"}
             </strong>
             <p>{item.subject}</p>
+            {item.updated && <strong>Status updated to {item.updated}</strong>}
             {item.jobs.map(
               (key) =>
                 jobs[key] && (

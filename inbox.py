@@ -1,5 +1,6 @@
 """User-initiated desktop Gmail metadata access. No mailbox or token cache."""
 
+from datetime import datetime, UTC
 import importlib.util
 import json
 import logging
@@ -7,11 +8,11 @@ import os
 import re
 import time
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Timer
 from uuid import UUID
 
 from fastapi import HTTPException, Request
-from applications import applications
+from applications import applications, Event
 
 SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
 
@@ -43,7 +44,58 @@ def match_subject(title, jobs):
     ]
 
 
-def subjects(client_file, jobs):
+def update_stage(job, subject, received):
+    # A mailbox subject is a hint, never proof of submission or an offer.
+    history = job["events"]
+    last = history[-1]
+    if not any(e["submitted"] for e in history) or last["stage"] not in (
+        "Applied",
+        "Assessment received",
+    ):
+        return False
+    if (
+        received <= datetime.fromisoformat(last["at"]).timestamp()
+        or received > time.time() + 60
+    ):
+        return False
+
+    def explicit(text):
+        return len(text.strip()) >= 3 and re.search(
+            r"(?<!\w)" + re.escape(text.strip()) + r"(?!\w)", subject, re.I
+        )
+
+    if not explicit(job["company"]) or not (
+        explicit(job["role"]) or explicit(job["requisition"])
+    ):
+        return False
+    if re.search(
+        r"\b(cancel\w*|not|no|declin\w*|reject\w*|unsuccessful|closed|reschedul\w*|reminder|withdraw\w*|expired|re|fw|fwd)\b",
+        subject,
+        re.I,
+    ):
+        return False
+    interview = bool(
+        re.search(r"\binterview (invitation|scheduled|confirmed)\b", subject, re.I)
+    )
+    assessment = bool(
+        re.search(r"\b(?:assessment|coding test) (?:invitation|link)\b", subject, re.I)
+    )
+    if interview == assessment or (assessment and last["stage"] != "Applied"):
+        return False
+    stage = "Interviewing" if interview else "Assessment received"
+    history.append(
+        Event(
+            stage=stage,
+            at=datetime.now(UTC),
+            follow=last.get("follow"),
+            evidence=[],
+            note="Gmail subject match. Verify the sender and details in Gmail.",
+        ).model_dump(mode="json")
+    )
+    return True
+
+
+def subjects(client_file, jobs, credentials=None):
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     # The OAuth helper can log loopback callback query strings at INFO.
@@ -60,7 +112,7 @@ def subjects(client_file, jobs):
     flow = InstalledAppFlow.from_client_config(
         {"installed": desktop}, scopes=[SCOPE], autogenerate_code_verifier=True
     )
-    credentials = flow.run_local_server(
+    credentials = credentials or flow.run_local_server(
         host="127.0.0.1",
         port=0,
         timeout_seconds=120,
@@ -95,7 +147,7 @@ def subjects(client_file, jobs):
                 {
                     "format": "metadata",
                     "metadataHeaders": "Subject",
-                    "fields": "payload/headers",
+                    "fields": "payload/headers,internalDate",
                 },
             )
             for header in data.get("payload", {}).get("headers", []):
@@ -106,13 +158,25 @@ def subjects(client_file, jobs):
                     continue
                 possible = match_subject(title, jobs)
                 if possible:
-                    result.append(dict(subject=title, jobs=possible))
-        return result
+                    result.append(
+                        dict(
+                            subject=title,
+                            jobs=possible,
+                            received=int(data.get("internalDate", 0)) / 1000,
+                        )
+                    )
+        return result, credentials
 
 
 def install(app, engine, api):
     config = Path(os.environ.get("APPLYPILOT_GMAIL_DESKTOP_CLIENT", ""))
     lock = Lock()
+    sessions = {}
+    app.state.clear_gmail = lambda token: sessions.pop(token, None)
+
+    def expire(token, until):
+        if sessions.get(token, (None, None))[1] == until:
+            sessions.pop(token, None)
 
     @app.get(api + "/mail")
     def available():
@@ -123,11 +187,16 @@ def install(app, engine, api):
         }
 
     @app.post(api + "/mail")
-    def check_all(request: Request):
-        return check(None, request)
+    def check_all(request: Request, automatic: bool = False, poll: bool = False):
+        return check(None, request, automatic, poll)
+
+    @app.delete(api + "/mail")
+    def disconnect(request: Request):
+        sessions.pop(request.state.token, None)
+        return {"connected": False}
 
     @app.post(api + "/mail/{key}")
-    def check(key: UUID, request: Request):
+    def check(key: UUID, request: Request, automatic: bool = False, poll: bool = False):
         if not available()["enabled"]:
             raise HTTPException(409, "Configure desktop Gmail metadata access first.")
         with engine.connect() as db:
@@ -139,13 +208,47 @@ def install(app, engine, api):
                 409, "Select an existing job and finish any open sign-in first."
             )
         try:
-            result = subjects(config, jobs)
-            with engine.connect() as db:
+            token = request.state.token
+            for owner, (cred, until) in list(sessions.items()):
+                if time.monotonic() >= until or not cred.valid:
+                    sessions.pop(owner, None)
+            saved = sessions.get(token) if automatic and not key else None
+            if poll and not saved:
+                raise HTTPException(409, "Reconnect Gmail to continue checking.")
+            result, credentials = subjects(config, jobs, saved[0] if saved else None)
+            with engine.begin() as db:
+                db.exec_driver_sql("BEGIN IMMEDIATE")
+                current = applications(db)
                 if not db.exec_driver_sql(
                     "SELECT 1 FROM sessions WHERE token=? AND expires>?",
                     (request.state.token, time.time()),
-                ).first() or not set(jobs).issubset(applications(db)):
+                ).first() or not set(jobs).issubset(current):
                     raise HTTPException(401, "Session expired. Sign in again.")
+                if automatic and not key:
+                    if saved and token not in sessions:
+                        raise HTTPException(409, "Gmail disconnected.")
+                    if not saved:
+                        until = time.monotonic() + 3000
+                        sessions[token] = (credentials, until)
+                        timer = Timer(3000, expire, args=(token, until))
+                        timer.daemon = True
+                        timer.start()
+                    for hit in result:
+                        if (
+                            len(hit["jobs"]) != 1
+                            or match_subject(hit["subject"], current) != hit["jobs"]
+                        ):
+                            continue
+                        ident = hit["jobs"][0]
+                        job = current[ident]
+                        if jobs[ident] != job:
+                            continue
+                        if update_stage(job, hit["subject"], hit["received"]):
+                            db.exec_driver_sql(
+                                "UPDATE applications SET payload=? WHERE id=?",
+                                (json.dumps(job), ident),
+                            )
+                            hit["updated"] = job["events"][-1]["stage"]
             return [r["subject"] for r in result] if key else result
         except HTTPException:
             raise

@@ -1388,7 +1388,7 @@ async function progress(action, confirmed = false) {
     );
   else if (job.state === "Awaiting receipt")
     await assistant.observe(
-      "Submit personally on the site and verify the receipt below.",
+      "Awaiting confirmation. Check the site before taking any further action.",
       "receipt",
     );
 }
@@ -1436,6 +1436,10 @@ async function reviewPage() {
   $("summaryFields").replaceChildren();
   for (const field of data.fields) node($("summaryFields"), "p", field);
   $("reviewed").disabled = !!data.missing.length;
+  $("submitApproved").hidden =
+    !data.canSubmit ||
+    !!data.missing.length ||
+    !["greenhouse", "lever"].includes(data.site);
   $("summary").hidden = false;
   await assistant.observe(
     data.missing.length
@@ -1452,15 +1456,47 @@ async function reviewPage() {
   return data;
 }
 click("reviewPage", reviewPage);
-click("reviewed", async () => {
-  const auto = $("autoTrack").checked;
+click("reviewed", () => finishReview(false));
+click("submitApproved", () => finishReview(true));
+async function finishReview(submit) {
+  const auto = submit || $("autoTrack").checked;
+  const job = active;
+  if (
+    submit &&
+    ($("submitApproved").hidden ||
+      !confirm(
+        "Submit this application now to " +
+          job.label +
+          "? This sends your information to the employer.",
+      ))
+  )
+    return;
   const data = await send("reviewPage", {
     reviewId: JSON.parse(inspected).reviewId,
   });
   if (data.missing.length || JSON.stringify(data) !== inspected)
     throw Error("Page changed. Review again.");
+  if (active !== job || (submit && !data.canSubmit))
+    throw Error("Review this job again.");
+  // Reserve the attempt durably before any site write. No retries on ambiguity.
   await progress("review", true);
   $("sentResume").value = data.resume;
+  if (submit) {
+    if (active?.id !== job.id || active.state !== "Awaiting receipt")
+      throw Error("Check history first.");
+    try {
+      const attempt = await send("submitApproved", {
+        reviewId: data.reviewId,
+        revision: active.revision,
+      });
+      if (!attempt.attempted) throw Error();
+      message("Waiting for site confirmation. Do not submit again.");
+    } catch {
+      throw Error(
+        "Submission outcome unknown. Check the portal before taking any action.",
+      );
+    }
+  }
   if (auto) {
     const expected = active,
       expires = Date.now() + 120000;
@@ -1488,7 +1524,7 @@ click("reviewed", async () => {
     }
     receiptTimer = setTimeout(check, 3000);
   }
-});
+}
 click("receipt", async () => {
   const result = await send("receipt");
   message(
@@ -1547,6 +1583,7 @@ run(state);
 // dashboard command can never resume automatically.
 const panelId = sessionStorage.getItem("pilotPanel") || crypto.randomUUID();
 sessionStorage.setItem("pilotPanel", panelId);
+let delivery = "";
 let previous = "",
   revision = crypto.randomUUID(),
   feedback = "",
@@ -1615,7 +1652,7 @@ async function syncPanel() {
     }
     const response = await chrome.runtime.sendMessage({
       action: "sync",
-      body: { ...report, revision },
+      body: { ...report, revision, delivery },
     });
     if (response?.working !== undefined) {
       $("reply").textContent = response.working;
@@ -1637,6 +1674,10 @@ async function syncPanel() {
       return;
     }
     if (!response.command) return;
+    if (response.delivery) {
+      if (delivery === response.delivery) return;
+      delivery = response.delivery;
+    }
     const { action, text } = response.command;
     if (["pause", "stop"].includes(action)) {
       if (boundTab != null) cancelled = true;

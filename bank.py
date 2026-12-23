@@ -301,6 +301,8 @@ def create_app(folder: Path, *, cloud=None):
 
     @app.delete(API+"/sessions/current")
     def logout(request: Request, response: Response):
+        if not cloud:
+            app.state.clear_gmail(request.state.token)
         end_pairings(request.state.token)
         with engine.begin() as db:
             db.exec_driver_sql("DELETE FROM sessions WHERE token=?", (request.state.token,))

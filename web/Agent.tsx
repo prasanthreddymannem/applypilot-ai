@@ -1361,20 +1361,17 @@ export function Agent({
                     </button>
                     {discovery.task.revision && (
                       <>
-                        {!discovery.task.hosted &&
-                          discovery.task.goal?.repeat !== "once" && (
-                            <button
-                              onClick={() =>
-                                discovery.control(
-                                  discovery.task.due == null
-                                    ? "resume"
-                                    : "pause",
-                                )
-                              }
-                            >
-                              {discovery.task.due == null ? "Resume" : "Pause"}
-                            </button>
-                          )}
+                        {discovery.task.goal?.repeat !== "once" && (
+                          <button
+                            onClick={() =>
+                              discovery.control(
+                                discovery.task.due == null ? "resume" : "pause",
+                              )
+                            }
+                          >
+                            {discovery.task.due == null ? "Resume" : "Pause"}
+                          </button>
+                        )}
                         <button
                           className="secondary"
                           onClick={() => discovery.control("cancel")}

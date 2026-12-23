@@ -249,7 +249,23 @@ async function inspectPage(href, file, action, reviewId) {
     }
     return { error: "Check the next step manually." };
   }
-  if (action === "reviewPage") {
+  const submits = [...forms[0].elements].filter(
+    (el) => el.type === "submit" && visible(el) && !el.matches(":disabled"),
+  );
+  const submitter = submits.length === 1 ? submits[0] : null;
+  const canSubmit =
+    !!submitter &&
+    /^(submit application|submit my application|apply now)$/i.test(
+      (submitter.innerText || submitter.value || "").trim(),
+    ) &&
+    !submitter.formNoValidate &&
+    !forms[0].noValidate &&
+    !submitter.hasAttribute("formaction") &&
+    forms[0].method === "post" &&
+    new URL(forms[0].action).origin === location.origin &&
+    !forms[0].target &&
+    !submitter.formTarget;
+  if (action === "reviewPage" || action === "submitApproved") {
     const snapshot = () =>
       JSON.stringify(
         [...controls, ...widgets].map((e) => [
@@ -261,6 +277,7 @@ async function inspectPage(href, file, action, reviewId) {
           e.type,
           e.value,
           e.checked,
+          e.files?.[0]?.name,
           e.files?.[0]?.size,
           e.files?.[0]?.lastModified,
           e.required,
@@ -279,10 +296,32 @@ async function inspectPage(href, file, action, reviewId) {
         !prev ||
         prev.id !== reviewId ||
         prev.form !== forms[0] ||
+        prev.action !== forms[0].action ||
+        prev.submitter !== submitter ||
+        prev.elements.length !== elements.length ||
+        elements.some((el, i) => prev.elements[i] !== el) ||
+        prev.files.some(([input, file]) => input.files?.[0] !== file) ||
         prev.data !== snapshot() ||
         controls.some((e, i) => prev.controls[i] !== e)
       )
         return { error: "Form changed. Review again." };
+      if (action === "submitApproved") {
+        if (
+          !canSubmit ||
+          prev.used ||
+          !prev.approved ||
+          Date.now() - prev.created > 120000 ||
+          [...controls, ...widgets].some(invalid) ||
+          !forms[0].matches(":valid")
+        )
+          return {
+            error: "Cannot verify this submission. Check the portal manually.",
+          };
+        prev.used = true;
+        HTMLFormElement.prototype.requestSubmit.call(forms[0], submitter);
+        return { attempted: true };
+      }
+      prev.approved = true;
       const chosen = snapshot();
       globalThis.pilotSent = null;
       forms[0].addEventListener(
@@ -292,7 +331,8 @@ async function inspectPage(href, file, action, reviewId) {
           if (
             e.isTrusted &&
             e.submitter &&
-            navigator.userActivation.isActive &&
+            (navigator.userActivation.isActive ||
+              (prev.used && e.submitter === prev.submitter)) &&
             unchanged() &&
             chosen === snapshot()
           )
@@ -304,6 +344,13 @@ async function inspectPage(href, file, action, reviewId) {
     } else {
       globalThis.pilotReview = {
         id: crypto.randomUUID(),
+        created: Date.now(),
+        elements,
+        submitter,
+        action: forms[0].action,
+        files: elements
+          .filter((e) => e.type === "file")
+          .map((e) => [e, e.files?.[0]]),
         controls,
         form: forms[0],
         data: snapshot(),
@@ -342,6 +389,7 @@ async function inspectPage(href, file, action, reviewId) {
     missing: [...new Set(missing)],
     receipt: false,
     reviewId: globalThis.pilotReview?.id,
+    canSubmit,
     fields: controls.map(
       (e) =>
         (uploads.includes(e)
@@ -381,7 +429,13 @@ async function call(path, body, token, route) {
   if (hosted && !/^[0-9a-f]{16}$/.test(routing || ""))
     throw Error("Pair with your hosted account first.");
   const response = await fetch(backend + path, {
-    ...(path === "assess" ? { signal: AbortSignal.timeout(30000) } : {}),
+    signal: AbortSignal.timeout(
+      path === "sync"
+        ? 6500
+        : ["interpret", "compose"].includes(path)
+          ? 65000
+          : 30000,
+    ),
     method: "POST",
     redirect: "error",
     credentials: "omit",
@@ -518,6 +572,7 @@ async function handle(msg, internal = false) {
     queue &&
     [
       "authorizeForm",
+      "submitApproved",
       "scan",
       "reviewPage",
       "attach",
@@ -531,13 +586,22 @@ async function handle(msg, internal = false) {
     if (!job || job.id !== msg.application)
       throw Error("Select the application again.");
     if (
-      msg.action === "receipt"
+      ["receipt", "submitApproved"].includes(msg.action)
         ? job.state !== "Awaiting receipt"
         : !["Saved", "Preparing"].includes(job.state)
     )
       throw Error("Check the current stage in the queue.");
     const expected = boardLink(job.url),
       actual = boardLink(tab?.url || "");
+    if (
+      msg.action === "submitApproved" &&
+      (internal ||
+        !msg.reviewId ||
+        !actual?.id ||
+        !["greenhouse", "lever"].includes(actual.portal) ||
+        job.revision !== msg.revision)
+    )
+      throw Error("Check submission history before proceeding.");
     let companyPage;
     if (!expected?.id && !internal && permittedCompanyPage(tab?.url, job.url)) {
       if (["nextStep", "receipt"].includes(msg.action))
@@ -844,8 +908,9 @@ async function runTask(
 ) {
   if (currentRun || !["discover", "batch"].includes(kind))
     throw Error("Another search is running.");
-  const run = (currentRun = { task, interrupt: "" });
   const { watch } = await chrome.storage.local.get("watch");
+  if (currentRun) throw Error("Another task started.");
+  const run = (currentRun = { task, interrupt: "" });
   const boards = watch ? (watch.sources || [watch]).length : 0;
   const check = () => {
     if (run.interrupt) throw Error("Interrupted");
@@ -870,6 +935,7 @@ async function runTask(
   let timer,
     reporting = false,
     done = false;
+  let missed = 0;
   async function pulse() {
     if (reporting || done) return;
     reporting = true;
@@ -884,11 +950,12 @@ async function runTask(
         },
         token,
       );
+      missed = 0;
       if (response.standby) run.interrupt = "pause";
       if (["pause", "stop"].includes(response.command?.action))
         run.interrupt = response.command.action;
     } catch {
-      run.interrupt = "pause";
+      if (++missed >= 3) run.interrupt = "pause";
     } finally {
       reporting = false;
       if (!done) timer = setTimeout(pulse, 1400);
@@ -897,7 +964,13 @@ async function runTask(
   let result = {};
   try {
     task.completedByWorker = false;
+    await chrome.storage.local.set({ pilotTask: task });
     await pulse();
+    while (missed && !run.interrupt) {
+      clearTimeout(timer);
+      await new Promise((resolve) => setTimeout(resolve, 800 * missed));
+      await pulse();
+    }
     check();
     if (kind === "discover")
       result = await discover(task, { send, check, record });
@@ -934,7 +1007,7 @@ async function runTask(
       await call(
         "sync",
         {
-          ...taskReport(final, true),
+          ...taskReport(final, false),
           panel,
           revision: crypto.randomUUID(),
           boards,

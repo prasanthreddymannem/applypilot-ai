@@ -207,13 +207,6 @@ export function useDiscovery(
   function request(text: string, filters?: Partial<Goal>) {
     try {
       const parsed = { ...parseGoal(text, task.goal), ...filters };
-      if (task.hosted && parsed.repeat !== "once") {
-        setDraft({ ...parsed, repeat: "once" });
-        setError(
-          "The hosted server supports one search at a time. Run ApplyPilot locally for a recurring schedule.",
-        );
-        return;
-      }
       if (
         text &&
         loaded &&
@@ -281,10 +274,8 @@ export function useDiscovery(
       /^pause (?:my )?(?:job )?search until (sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/,
     );
     if (pause) {
-      if (task.hosted || task.goal?.repeat === "once") {
-        setError(
-          "Timed pauses require a recurring search on the local server.",
-        );
+      if (task.goal?.repeat === "once") {
+        setError("Timed pauses require a recurring search.");
         return true;
       }
       const when = new Date();
@@ -454,26 +445,24 @@ export function useDiscovery(
                 />
                 Published within 24 hours · requires a publication date
               </label>
-              {!task.hosted && (
-                <label>
-                  While the local server runs
-                  <select
-                    value={draft.repeat}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        repeat: e.target.value as Goal["repeat"],
-                      })
-                    }
-                  >
-                    <option value="once">Once</option>
-                    <option value="hourly">Hourly</option>
-                    <option value="morning">
-                      Every morning at 8 (current UTC offset)
-                    </option>
-                  </select>
-                </label>
-              )}
+              <label>
+                While the server runs
+                <select
+                  value={draft.repeat}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      repeat: e.target.value as Goal["repeat"],
+                    })
+                  }
+                >
+                  <option value="once">Once</option>
+                  <option value="hourly">Hourly</option>
+                  <option value="morning">
+                    Every morning at 8 (current UTC offset)
+                  </option>
+                </select>
+              </label>
               <label>
                 Additional public boards (optional)
                 <textarea
@@ -566,7 +555,7 @@ export function useDiscovery(
             <p key={issue}>{issue}</p>
           ))}
           <div className="quickReplies">
-            {!task.hosted && task.goal.repeat !== "once" && (
+            {task.goal.repeat !== "once" && (
               <button
                 disabled={busy}
                 onClick={() => control(task.due == null ? "resume" : "pause")}

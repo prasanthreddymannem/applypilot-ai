@@ -359,6 +359,7 @@ export function Jobs({
             )}
             {visible && (
               <Inbox
+                reload={load}
                 jobs={jobs}
                 api={api}
                 choose={(key, subject) =>

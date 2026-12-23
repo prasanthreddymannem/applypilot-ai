@@ -1,6 +1,8 @@
 """Multi-user HTTPS deployment. Run one Python process against a persistent volume."""
 from collections import OrderedDict
-from contextlib import closing
+import asyncio
+import logging
+from contextlib import closing, asynccontextmanager
 import sqlite3
 import io
 import zipfile
@@ -208,6 +210,37 @@ def browser_archive(root, origin):
     return buffer.getvalue()
 
 
+def scheduled_accounts(accounts, stop):
+    """Use separate short-lived engines so idle searches never evict live Chrome pairings."""
+    from sqlalchemy import create_engine, event, URL
+    from discovery import Search
+    paths = (p for p in (accounts.root / "users").glob("*/bank.sqlite3")
+             if re.fullmatch("[a-f0-9]{64}", p.parent.name) and not p.parent.is_symlink())
+    from itertools import chain
+    legacy = [accounts.root / "bank.sqlite3"] if accounts.legacy else []
+    for path in chain(legacy, paths):
+        if stop.is_set():
+            return
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True, timeout=1)) as db:
+                now = int(time.time())
+                if not db.execute("SELECT 1 FROM search_task WHERE due<=? AND lease<=?",(now,now)).fetchone():
+                    continue
+            engine = create_engine(URL.create("sqlite", database=str(path)))
+            @event.listens_for(engine, "connect")
+            def configure(db, _):
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA secure_delete=ON")
+            try:
+                Search(engine, hosted=True).run()
+            finally:
+                engine.dispose()
+        except Exception:
+            logging.getLogger(__name__).warning("Skipped unavailable search database. Will retry.")
+
+
 def create_cloud_app():
     root = Path(__file__).resolve().parent
     load_dotenv(root / ".env", override=False, interpolate=False, encoding="utf-8-sig")
@@ -218,7 +251,24 @@ def create_cloud_app():
         raise RuntimeError("Data must be outside the public web directory.")
     gmail = Gmail()
     accounts = Accounts(folder, gmail.origin)
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def schedule(_app):
+        stop = asyncio.Event()
+        async def loop():
+            while not stop.is_set():
+                await asyncio.to_thread(scheduled_accounts, accounts, stop)
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=60)
+                except TimeoutError:
+                    pass
+        worker = asyncio.create_task(loop())
+        try:
+            yield
+        finally:
+            stop.set()
+            await worker
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=schedule)
     assets = StaticFiles(directory=root / "dist")
 
     @app.middleware("http")

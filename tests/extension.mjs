@@ -274,6 +274,37 @@ sys.stdout.buffer.write(buf.getvalue())`,
     console.log(
       "Direct URL, background two-step preparation, attachment, readback and dashboard status passed without submission",
     );
+    assert.equal(new URL(tab.url()).hostname, "job-boards.greenhouse.test");
+    await tab.fill("textarea", "I rolled back the release.");
+    await tab.evaluate(() => {
+      const form = document.querySelector("form");
+      form.method = "post";
+      form.querySelector("button").textContent = "Submit application";
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        window.attempts = (window.attempts || 0) + 1;
+        form.outerHTML = "<h1>Application submitted</h1>";
+      };
+    });
+    const pressReview = async (id) => {
+      await panel.waitForFunction(() => !document.querySelector("main").inert);
+      await panel.locator(id).evaluate((el) => el.click());
+    };
+    await pressReview("#reviewPage");
+    await panel.locator("#submitApproved").waitFor();
+    panel.once("dialog", (d) => d.dismiss());
+    await pressReview("#submitApproved");
+    assert.equal(await tab.evaluate(() => window.attempts || 0), 0);
+    panel.once("dialog", (d) => d.accept());
+    await pressReview("#submitApproved");
+    await panel
+      .locator("#progress")
+      .getByText("Applied")
+      .waitFor({ timeout: 18000 });
+    assert.equal(await tab.evaluate(() => window.attempts), 1);
+    console.log(
+      "Controlled confirmation, single submission event and receipt passed",
+    );
     break checks;
   }
   await ui.getByText("Create pairing code").click();
@@ -470,6 +501,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
     await panel.evaluate(
       () => (document.querySelector("#discover").open = true),
     );
+    await panel.bringToFront();
     await panel.fill("#url", url);
     await panel.fill("#filter", gh ? "Engineer Bangalore" : "Engineer Delhi");
     await panel.click("#watch");
@@ -497,6 +529,7 @@ sys.stdout.buffer.write(buf.getvalue())`,
       console.log("Chrome alarm fired, handled 429 and recovered on retry");
     }
     if (gh) {
+      await dashboard.bringToFront();
       await dashboard.getByText("1 watched boards", { exact: true }).waitFor();
       await dashboard
         .getByLabel("Message My Agent")
@@ -814,7 +847,10 @@ sys.stdout.buffer.write(buf.getvalue())`,
       "Updated synthetic answer",
     );
     await press("#reviewed");
-    await panel.locator("#message").getByText(/Form changed/).waitFor();
+    await panel
+      .locator("#message")
+      .getByText(/Form changed/)
+      .waitFor();
     assert.equal(await panel.locator("#pendingReceipt").isVisible(), false);
     await press("#reviewPage");
     await panel.locator("#summary").waitFor();

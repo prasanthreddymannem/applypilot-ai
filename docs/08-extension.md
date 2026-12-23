@@ -80,3 +80,7 @@ With the application queue paired, choose up to three public search results and 
 Queue pairing can optionally authorize one imported original by name. This grants the paired extension access to the entire file until revoked or expired. Removing the file blocks new downloads. Copies already transferred cannot be recalled. Leave access off to select a file yourself.
 
 On a permitted company page, select the saved job and use Review this permitted company form. Approval lasts up to ten minutes for that job, tab, document and URL on the posting origin. Check the suggested fields before filling. Handle navigation, submission and confirmation yourself. Reauthorize after changing pages. This is guided assistance, with no blanket compatibility claim for company websites. LinkedIn and Naukri remain link-only.
+
+## Explicit submission
+
+After review, supported Greenhouse and Lever URLs with one recognized native same-origin POST submit button can offer a separate submission action. Approve only after checking the actual page. Chrome checks the reviewed document again and attempts submission once. Keep the panel open for up to two minutes to track a same-document submit event followed by a new receipt. Redirects, interrupted attempts and unclear outcomes require manual verification. Check the portal before retrying. A pending attempt is never retried automatically. This path has been checked on a controlled Greenhouse-style form only.
