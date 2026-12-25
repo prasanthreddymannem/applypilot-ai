@@ -84,19 +84,30 @@ export function Inbox({
   const [automatic, setAutomatic] = useState(false);
   const [watching, setWatching] = useState(false);
   useEffect(() => {
-    if (!watching || busy) return;
-    const timer = window.setTimeout(() => void read(true), 300000);
-    return () => clearTimeout(timer);
-  }, [watching, busy]);
-  useEffect(() => {
     let live = true;
-    api("mail")
-      .then((info) => {
-        if (live) setEnabled(info.enabled);
-      })
-      .catch(() => {});
+    let checked: number | undefined;
+    async function refresh() {
+      try {
+        const info = await api("mail");
+        if (!live) return;
+        setEnabled(info.enabled);
+        setWatching(info.watching);
+        if (info.watching) setAutomatic(true);
+        if (info.error) setStatus(info.error);
+        if (checked && info.checked && checked !== info.checked) await reload();
+        checked = info.checked;
+      } catch {
+        if (live)
+          setStatus(
+            "Cannot reach ApplyPilot. Check that the launcher is running.",
+          );
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 60000);
     return () => {
       live = false;
+      clearInterval(timer);
     };
   }, []);
   if (!enabled || !Object.keys(jobs).length) return null;
@@ -151,13 +162,17 @@ export function Inbox({
             }
           }}
         />{" "}
-        Update clear interview and assessment matches every five minutes while
-        this list stays open. Keeps access in memory for up to 50 minutes.
-        Uncheck to disconnect.
+        Check interview and assessment notices every five minutes in the
+        background. Keep ApplyPilot running. Sign out or uncheck to disconnect.
       </label>
       <button disabled={busy} onClick={() => void read()}>
-        Check Gmail
+        {watching
+          ? "Check now"
+          : automatic
+            ? "Connect and monitor Gmail"
+            : "Check Gmail"}
       </button>
+      {watching && <p>Background monitoring enabled for this sign-in.</p>}
       <p role="status">{status}</p>
       {items.map((item, i) => {
         const labels = categories.filter((c) => c[1].test(item.subject));

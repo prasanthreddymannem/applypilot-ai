@@ -13,6 +13,7 @@ export const defaults = [
   "https://jobs.lever.co/veeva",
   "https://job-boards.greenhouse.io/databricks",
   "https://job-boards.greenhouse.io/grafanalabs",
+  "https://job-boards.greenhouse.io/cloudflare",
 ].map((url) => ({ url, filter: "" }));
 
 export async function discover(task, { check, record, send }) {

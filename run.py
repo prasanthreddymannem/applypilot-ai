@@ -38,6 +38,8 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parent
     if not (root / "dist/index.html").exists():
         sys.exit("The interface is missing. Launch ApplyPilot using start.py.")
+    from dotenv import load_dotenv
+    load_dotenv(root / ".env",override=False,interpolate=False,encoding="utf-8-sig")
     app = create_app(root / "data")
     config = uvicorn.Config(app, host="127.0.0.1", port=8765, access_log=False)
     DesktopServer(config).run()

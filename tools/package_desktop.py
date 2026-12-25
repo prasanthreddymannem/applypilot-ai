@@ -27,7 +27,7 @@ def resources(root):
     )
     yield from ("resume_nlp.py", "requirements-layout.txt", "parser/parse.py", "migrations/env.py")
     yield from ("migrations/versions/m%d.py" % n for n in (1, 2, 3, 4, 5, 6))
-    yield from ("inbox.py", "discovery.py", "onboarding.py", "requirements-gemini.txt", "docs/SPEC.md")
+    yield from ("requirements-mail.txt","QUICKSTART.md","inbox.py", "discovery.py", "onboarding.py", "requirements-gemini.txt", "docs/SPEC.md")
     yield from ("docs/" + name + ".md" for name in (
         "01-understand", "02-design", "03-m0", "04-m1", "05-m2", "06-m3",
         "07-m4", "08-extension", "09-desktop", "10-testing", "11-review", "12-release",
@@ -188,6 +188,9 @@ def check_content(name, data):
         expected = SCREENSHOTS[Path(name).name]
     else:
         text = data.decode("utf-8")
+        if name == "inbox.py":
+            # Gmail's literal current-user endpoint resembles a macOS home path.
+            text = text.replace('"https://gmail.googleapis.com/gmail/v1/users/me/messages"', '""')
         if re.search(
             r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:github_pat_|gh[pousr]_)[\w-]{24,}"
             r"|AKIA[A-Z0-9]{16}|https?://[^\s/@]+:[^\s/@]+@"
@@ -237,8 +240,8 @@ def verify_preview(out):
 
 
 if __name__ == "__main__":
-    preview = "--preview" in sys.argv
-    out = ROOT / ("build/v0.1.0" if preview else "build")
+    preview = "--preview" in sys.argv or "--daily" in sys.argv
+    out = ROOT / ("build/daily" if "--daily" in sys.argv else "build/v0.1.0" if preview else "build")
     out.mkdir(exist_ok=True, parents=True)
     targets = ["Starter", *WINDOWS] if preview else ["Starter"]
     if not preview and "--windows-arm64" in sys.argv:
@@ -255,3 +258,17 @@ if __name__ == "__main__":
         print(dest.name, dest.stat().st_size, flush=True)
     if preview:
         verify_preview(out)
+        if "--daily" in sys.argv:
+            extension=out/"ApplyPilot-Chrome.zip"
+            with ZipFile(extension,"w",ZIP_DEFLATED) as archive:
+                for name in resources(ROOT):
+                    if name.startswith("extension/"):
+                        archive.write(ROOT/name,Path(name).name)
+                archive.write(ROOT/"LICENSE","LICENSE")
+            with ZipFile(extension) as archive:
+                if archive.testzip() or "manifest.json" not in archive.namelist():
+                    raise ValueError("Invalid Chrome ZIP")
+                for name in archive.namelist():
+                    check_content(name,archive.read(name))
+            with (out/"SHA256SUMS.txt").open("ab") as sums:
+                sums.write(f"{sha256(extension.read_bytes()).hexdigest()}  {extension.name}\n".encode("ascii"))

@@ -566,24 +566,27 @@ export function Setup({
                     onChange={(e) => setKey(e.target.value)}
                   />
                 </label>
-                <label>
-                  Flash-Lite model
-                  <input
-                    value={settings.lite}
-                    onChange={(e) =>
-                      setSettings({ ...settings, lite: e.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  Flash model for optional draft selection
-                  <input
-                    value={settings.flash}
-                    onChange={(e) =>
-                      setSettings({ ...settings, flash: e.target.value })
-                    }
-                  />
-                </label>
+                <details>
+                  <summary>Advanced model settings</summary>
+                  <label>
+                    Flash-Lite model
+                    <input
+                      value={settings.lite}
+                      onChange={(e) =>
+                        setSettings({ ...settings, lite: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Flash model for optional draft selection
+                    <input
+                      value={settings.flash}
+                      onChange={(e) =>
+                        setSettings({ ...settings, flash: e.target.value })
+                      }
+                    />
+                  </label>
+                </details>
                 <label className="retain">
                   <input
                     type="checkbox"
@@ -601,7 +604,7 @@ export function Setup({
                         await api("gemini/test", "POST", {
                           lite: settings.lite,
                           flash: settings.flash,
-                          key,
+                          key: key.trim(),
                           consent,
                         });
                         setNotice("Flash-Lite responded. Settings saved.");

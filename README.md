@@ -1,5 +1,7 @@
 # ApplyPilot AI
 
+[Daily build setup, upgrades and recovery](QUICKSTART.md)
+
 ### Cloud sign-in by email
 
 Deploy with **`python cloud.py`** for individual accounts. Enter your email and use the six-digit code sent to your inbox. No launcher code is needed in cloud mode. Anyone who can verify an email can create a separate profile. The local launcher keeps its existing setup.

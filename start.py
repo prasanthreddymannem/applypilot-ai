@@ -121,6 +121,11 @@ def main():
     install("requirements.txt")
     if "--basic" not in sys.argv:
         try:
+            install("requirements-mail.txt")
+        except (OSError, subprocess.CalledProcessError):
+            print("Gmail setup unavailable. Restart online to retry, or paste updates in Jobs.")
+    if "--basic" not in sys.argv:
+        try:
             install("requirements-layout.txt")
         except (OSError, subprocess.CalledProcessError):
             print("Docling unavailable. PDF text reading is still available.")

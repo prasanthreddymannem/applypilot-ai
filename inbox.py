@@ -1,4 +1,4 @@
-"""User-initiated desktop Gmail metadata access. No mailbox or token cache."""
+"""Opt-in desktop Gmail monitoring. Credentials live only in the signed-in process."""
 
 from datetime import datetime, UTC
 import importlib.util
@@ -8,7 +8,7 @@ import os
 import re
 import time
 from pathlib import Path
-from threading import Lock, Timer
+from threading import Lock
 from uuid import UUID
 
 from fastapi import HTTPException, Request
@@ -95,7 +95,7 @@ def update_stage(job, subject, received):
     return True
 
 
-def subjects(client_file, jobs, credentials=None):
+def subjects(client_file, jobs, credentials=None, monitor=False):
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     # The OAuth helper can log loopback callback query strings at INFO.
@@ -117,8 +117,8 @@ def subjects(client_file, jobs, credentials=None):
         port=0,
         timeout_seconds=120,
         authorization_prompt_message=None,
-        access_type="online",
-        prompt="select_account",
+        access_type="offline" if monitor else "online",
+        prompt="consent select_account" if monitor else "select_account",
         success_message="Return to ApplyPilot to review matching subjects.",
     )
     from google.auth.transport.requests import AuthorizedSession
@@ -172,23 +172,56 @@ def install(app, engine, api):
     config = Path(os.environ.get("APPLYPILOT_GMAIL_DESKTOP_CLIENT", ""))
     lock = Lock()
     sessions = {}
-    app.state.clear_gmail = lambda token: sessions.pop(token, None)
 
-    def expire(token, until):
-        if sessions.get(token, (None, None))[1] == until:
-            sessions.pop(token, None)
+    def clear(token):
+        sessions.pop(token, None)
 
-    @app.get(api + "/mail")
-    def available():
-        return {
-            "enabled": config.is_absolute()
+    app.state.clear_gmail = clear
+
+    def tick():
+        for token, watch in list(sessions.items()):
+            if watch["next"] > time.monotonic():
+                continue
+            with engine.connect() as db:
+                if not db.exec_driver_sql(
+                    "SELECT 1 FROM sessions WHERE token=? AND expires>?",
+                    (token, time.time()),
+                ).first():
+                    clear(token)
+                    continue
+            try:
+                run(None, token, True, True)
+            except HTTPException as exc:
+                if exc.status_code == 401:
+                    clear(token)
+                else:
+                    watch["error"] = (
+                        "Check connection or reconnect Gmail. Retrying in five minutes."
+                    )
+                    watch["next"] = time.monotonic() + 300
+
+    app.state.mail_tick = tick
+
+    def configured():
+        return (
+            config.is_absolute()
             and config.is_file()
             and importlib.util.find_spec("google_auth_oauthlib") is not None
-        }
+        )
+
+    @app.get(api + "/mail")
+    def available(request: Request):
+        watch = sessions.get(request.state.token)
+        return dict(
+            enabled=configured(),
+            watching=bool(watch),
+            error=watch.get("error", "") if watch else "",
+            checked=watch.get("checked") if watch else None,
+        )
 
     @app.post(api + "/mail")
     def check_all(request: Request, automatic: bool = False, poll: bool = False):
-        return check(None, request, automatic, poll)
+        return run(None, request.state.token, automatic, poll)
 
     @app.delete(api + "/mail")
     def disconnect(request: Request):
@@ -196,8 +229,11 @@ def install(app, engine, api):
         return {"connected": False}
 
     @app.post(api + "/mail/{key}")
-    def check(key: UUID, request: Request, automatic: bool = False, poll: bool = False):
-        if not available()["enabled"]:
+    def check(key: UUID, request: Request):
+        return run(key, request.state.token, False, False)
+
+    def run(key, token, automatic, poll):
+        if not configured():
             raise HTTPException(409, "Configure desktop Gmail metadata access first.")
         with engine.connect() as db:
             jobs = applications(db)
@@ -208,31 +244,28 @@ def install(app, engine, api):
                 409, "Select an existing job and finish any open sign-in first."
             )
         try:
-            token = request.state.token
-            for owner, (cred, until) in list(sessions.items()):
-                if time.monotonic() >= until or not cred.valid:
-                    sessions.pop(owner, None)
-            saved = sessions.get(token) if automatic and not key else None
+            saved = sessions.get(token) if automatic else None
             if poll and not saved:
                 raise HTTPException(409, "Reconnect Gmail to continue checking.")
-            result, credentials = subjects(config, jobs, saved[0] if saved else None)
+            result, credentials = subjects(
+                config, jobs, saved["credential"] if saved else None, automatic
+            )
             with engine.begin() as db:
                 db.exec_driver_sql("BEGIN IMMEDIATE")
                 current = applications(db)
                 if not db.exec_driver_sql(
                     "SELECT 1 FROM sessions WHERE token=? AND expires>?",
-                    (request.state.token, time.time()),
+                    (token, time.time()),
                 ).first() or not set(jobs).issubset(current):
                     raise HTTPException(401, "Session expired. Sign in again.")
                 if automatic and not key:
-                    if saved and token not in sessions:
+                    if saved and sessions.get(token) is not saved:
                         raise HTTPException(409, "Gmail disconnected.")
-                    if not saved:
-                        until = time.monotonic() + 3000
-                        sessions[token] = (credentials, until)
-                        timer = Timer(3000, expire, args=(token, until))
-                        timer.daemon = True
-                        timer.start()
+                    sessions[token] = dict(
+                        credential=credentials,
+                        checked=time.time(),
+                        next=time.monotonic() + 300,
+                    )
                     for hit in result:
                         if (
                             len(hit["jobs"]) != 1

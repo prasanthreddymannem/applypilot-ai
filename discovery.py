@@ -23,6 +23,9 @@ BOARDS = (
     "jobs.lever.co/veeva",
     "job-boards.greenhouse.io/databricks",
     "job-boards.greenhouse.io/grafanalabs",
+    "job-boards.greenhouse.io/cloudflare",
+    "job-boards.greenhouse.io/gitlab",
+    "job-boards.greenhouse.io/elastic",
 )
 LINK = re.compile(
     r"https://(?:(?:job-)?boards\.greenhouse\.io/([\w-]{1,60})/jobs/(\d+)"
@@ -109,10 +112,26 @@ def feed(source, wanted=""):
         jobs = (
             [read(base + "/" + wanted + "?mode=json")]
             if wanted
-            else read(base + "?mode=json&limit=100&skip=0")
+            else read(base + "?mode=json&limit=25&skip=0")
         )
-        for row in jobs:
-            yield row["text"], row["categories"].get("location", ""), "", row["id"], row
+        seen = set()
+        for offset in (0, 25, 50, 75):
+            if offset:
+                jobs = read(base + f"?mode=json&limit=25&skip={offset}")
+            before = len(seen)
+            for row in jobs:
+                if row["id"] in seen:
+                    continue
+                seen.add(row["id"])
+                yield (
+                    row["text"],
+                    row["categories"].get("location", ""),
+                    "",
+                    row["id"],
+                    row,
+                )
+            if wanted or len(jobs) < 25 or len(seen) == before:
+                break
     elif host == "jobs.ashbyhq.com":
         for row in read("https://api.ashbyhq.com/posting-api/job-board/" + board)[
             "jobs"
@@ -243,6 +262,24 @@ class Search:
                 except TimeoutError:
                     continue
 
+        async def mail():
+            while not stop.is_set():
+                try:
+                    await asyncio.to_thread(app.state.mail_tick)
+                except Exception:
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "Gmail monitor temporarily unavailable"
+                    )
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=30)
+                except TimeoutError:
+                    pass
+
+        mailbox = (
+            asyncio.create_task(mail()) if hasattr(app.state, "mail_tick") else None
+        )
         worker = asyncio.create_task(loop()) if not self.hosted else None
         try:
             yield
@@ -250,6 +287,8 @@ class Search:
             stop.set()
             if worker:
                 await worker
+            if mailbox:
+                await mailbox
 
     def current(self):
         with self.engine.connect() as db:
@@ -419,21 +458,50 @@ class Search:
         }
         pool, issues, ranked = [], [], []
         avoided = {x.strip().casefold() for x in goal.avoid.split(",") if x.strip()}
-        for source in sources:
-            if source.split("/")[1].casefold() in avoided:
-                continue
-            if goal.recent and source.startswith("jobs.lever.co"):
-                continue
-            progress("Reading " + source)
+        from concurrent.futures import ThreadPoolExecutor
+
+        def candidates(source):
+            matches = []
+            prefix = (
+                "https://"
+                + source
+                + ("/jobs/" if source.startswith("job-boards.") else "/")
+            )
             try:
-                candidates = [
-                    item
-                    for item in feed(source, wanted)
-                    if (not wanted or item[3] == wanted) and fits(goal, item)
-                ]
-                pool.append((source, candidates[:12]))
+                for item in feed(source, wanted):
+                    if wanted and item[3] != wanted:
+                        continue
+                    if str(posting_url(prefix + item[3])) in seen:
+                        continue
+                    if fits(goal, item):
+                        matches.append(item)
+                        if len(matches) == 12:
+                            break
             except Exception:
-                issues.append(source + " unavailable or unreadable")
+                return matches, True
+            return matches, False
+
+        eligible = [
+            source
+            for source in sources
+            if source.split("/")[1].casefold() not in avoided
+            and not (goal.recent and source.startswith("jobs.lever.co"))
+        ]
+        # Bound simultaneous reads. Keep source order for fair, repeatable ranking.
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            for offset in range(0, len(eligible), 3):
+                group = eligible[offset : offset + 3]
+                progress("Reading " + ", ".join(group))
+                for source, (matches, partial) in zip(
+                    group, workers.map(candidates, group)
+                ):
+                    if partial:
+                        issues.append(
+                            source
+                            + " could not be fully read. Retry later or add a public job link."
+                        )
+                    if matches:
+                        pool.append((source, matches))
         reads = 0
         while reads < 12 and any(group for _, group in pool):
             for source, group in pool:

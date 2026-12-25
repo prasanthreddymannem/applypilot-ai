@@ -99,6 +99,7 @@ function parseGoal(text: string, previous?: Goal): Goal {
   );
   const clean = text
     .toLowerCase()
+    .replace(/\b(reset filters|start fresh)\b/g, "")
     .replace(min?.[0].toLowerCase() || "", "")
     .replace(
       /\b(?:remote|hybrid|on-?site|(?:with|using)\s+[\w+#.]+|(?:and )?(?:jobs )?requiring relocation|(?:no|without|avoid) relocation)\b/g,
@@ -132,6 +133,20 @@ function parseGoal(text: string, previous?: Goal): Goal {
       minimum: goal.minimum || previous.minimum,
       recent: goal.recent || previous.recent,
     };
+  if (
+    previous &&
+    !previous.link &&
+    !/\b(reset filters|start fresh)\b/i.test(text)
+  ) {
+    goal.boards = previous.boards || [];
+    goal.avoid = previous.avoid;
+    goal.no_move ||= previous.no_move;
+    goal.junior ||= previous.junior;
+    goal.minimum = min ? goal.minimum : previous.minimum;
+    goal.mode ||= previous.mode;
+    goal.exclude ||= previous.exclude;
+    goal.city ||= previous.city;
+  }
   return goal;
 }
 
@@ -496,13 +511,17 @@ export function useDiscovery(
                 </p>
               )}
               <small>
-                Checks Stripe, Veeva (first 100), Databricks and Grafana Labs.
-                Reviews up to 12 listings and shows up to 6 matches.
+                Checks Stripe, Veeva (up to 100), Databricks, Grafana Labs,
+                Cloudflare, GitLab and Elastic when available. Reviews
+                up to 12 listings and shows up to 6 matches.
               </small>
             </>
           )}
           {task.revision && (
-            <p>This replaces your existing public search and schedule.</p>
+            <p>
+              Check the filters carried over from your last search. Running this
+              replaces its schedule.
+            </p>
           )}
           <div className="quickReplies">
             <button disabled={busy}>

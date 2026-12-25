@@ -194,3 +194,64 @@ def test_scheduled_account_recovery(tmp_path, monkeypatch):
         scheduled_accounts(SimpleNamespace(root=tmp_path, legacy=None), Event())
     assert len(reads) == 1
     assert c.get("discovery").json()["due"] > 1
+
+
+def test_background_mail_without_page(tmp_path, monkeypatch):
+    import inbox
+
+    path = tmp_path / "oauth.json"
+    path.write_text("{}")
+    monkeypatch.setenv("APPLYPILOT_GMAIL_DESKTOP_CLIENT", str(path))
+    client = client_for(tmp_path)
+    original = inbox.importlib.util.find_spec
+    monkeypatch.setattr(
+        inbox.importlib.util,
+        "find_spec",
+        lambda name, *args: (
+            True if name == "google_auth_oauthlib" else original(name, *args)
+        ),
+    )
+    calls = []
+    credential = object()
+
+    def subjects(config, jobs, cached, automatic):
+        assert automatic
+        calls.append(cached)
+        return [], credential
+
+    monkeypatch.setattr(inbox, "subjects", subjects)
+    key = discovery.uuid4()
+    client.post(
+        f"applications?key={key}",
+        json=dict(company="Pine", role="Engineer", posting="Required: Java", requirements=[]),
+    ).raise_for_status()
+    clock = [0]
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        inbox,
+        "time",
+        SimpleNamespace(time=discovery.time.time, monotonic=lambda: clock[0]),
+    )
+    client.post("mail?automatic=true").raise_for_status()
+    assert client.get("mail").json()["watching"]
+    client.app.state.mail_tick()
+    assert calls == [None]
+    clock[0] = 301
+    client.app.state.mail_tick()
+    assert calls == [None, credential]
+    client.delete("sessions/current").raise_for_status()
+    clock[0] = 620
+    client.app.state.mail_tick()
+    assert len(calls) == 2
+
+
+def test_lever_pagination(monkeypatch):
+    def read(url):
+        n = int(url.split("skip=")[1])
+        return [
+            dict(text="Engineer", id=str(i), categories={}) for i in range(n, n + 25)
+        ]
+
+    monkeypatch.setattr(discovery, "read", read)
+    assert len(list(discovery.feed("jobs.lever.co/example"))) == 100

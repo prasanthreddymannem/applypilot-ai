@@ -169,12 +169,18 @@ export function Pairings({
             </label>
           )}
           <button>Create pairing code</button>
+          <small>
+            Paste the code into Chrome, then approve the matching extension
+            here. If it expires, create a fresh code.
+          </small>
         </>
       )}
       {grants.some((g) => g.id === code.id && g.stage === "code") && (
         <div className="quote">
           Valid for two minutes{" "}
-          <strong data-testid="pair-code">{code.code}</strong>
+          <strong style={{ userSelect: "all" }} data-testid="pair-code">
+            {code.code}
+          </strong>
           <button
             type="button"
             className="plain"
